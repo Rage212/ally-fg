@@ -25,3 +25,11 @@ jobs:
           name: ally-fg-next-windows
           path: dist/
           if-no-files-found: error
+      - name: Build and smoke-test Windows installer
+        shell: pwsh
+        run: ./installer/build-installer.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ally-fg-next-installer
+          path: installer-dist/
+          if-no-files-found: error

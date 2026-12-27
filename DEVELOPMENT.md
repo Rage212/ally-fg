@@ -1,6 +1,6 @@
 # Ally FrameGen Next — development snapshot
 
-Based on sdil87/ally-fg 0.4.4, commit 6508f16a64cc3a725286e91a7c7fcf1a0887f45e. MIT upstream attribution is retained. This is an experimental development branch of Rage212/ally-fg. Experimental v0.5.0.
+Based on sdil87/ally-fg 0.4.4, commit 6508f16a64cc3a725286e91a7c7fcf1a0887f45e. MIT upstream attribution is retained. This is an experimental development branch of Rage212/ally-fg. Experimental v0.5.1.
 
 ## Implemented in this source
 - New GPU-rendered, antialiased font HUD with eight controller rows, dark card styling, explicit labels and live capture/submission counters.
@@ -39,3 +39,7 @@ References: https://gpuopen.com/manuals/fsr_sdk/techniques/frame-interpolation-a
 - Test BF16 GridSample, Conv, Resize, DepthToSpace and assignments with VitisAI EP report (the current documented operator support is not a guarantee for every shape). Combine encode/block0, compare host copies and preallocated ORT outputs; preserve temporal feature cache. No verified direct GPU-to-NPU zero-copy.
 - Move CPU bilinear warp/refinement graph to NPU if all ops compile, measure p95 and power at same real FPS. Do not replace working backend without evidence.
 - Add reliable API-level telemetry, physical testing and WinHanced integration once backend stable.
+
+## Installer package
+
+Build and smoke-test using `installer/build-installer.ps1` on Windows after compiling the release executable. Requires Inno Setup 6. The script pins the upstream runtime SHA-256 and validates the extracted model files, then builds a per-user installer and exercises silent install, upgrade and uninstall without launching the NPU application. The startup value `Ally_FG_Next` is isolated from original Ally FrameGen. No driver installation or elevation is performed.

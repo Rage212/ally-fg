@@ -737,6 +737,7 @@ struct NpuResult {
 }
 
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+const NEXT_RUN_VALUE: &str = "Ally_FG_Next";
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 fn cfg_path() -> PathBuf {
@@ -746,7 +747,7 @@ fn cfg_path() -> PathBuf {
 fn is_autostart_enabled() -> bool {
     use std::os::windows::process::CommandExt;
     std::process::Command::new("reg.exe")
-        .args(["query", RUN_KEY, "/v", "Ally_FG"])
+        .args(["query", RUN_KEY, "/v", NEXT_RUN_VALUE])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map(|o| o.status.success())
@@ -760,16 +761,12 @@ fn set_autostart(enable: bool) -> bool {
         // GUI subsystem binary runs without a console window, so launch directly (no VBS needed!)
         let val = format!("\"{}\" --start-hidden", exe.to_string_lossy());
         let _ = std::process::Command::new("reg.exe")
-            .args(["add", RUN_KEY, "/v", "Ally_FG", "/t", "REG_SZ", "/d", &val, "/f"])
+            .args(["add", RUN_KEY, "/v", NEXT_RUN_VALUE, "/t", "REG_SZ", "/d", &val, "/f"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
     } else {
         let _ = std::process::Command::new("reg.exe")
-            .args(["delete", RUN_KEY, "/v", "Ally_FG", "/f"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-        let _ = std::process::Command::new("reg.exe")
-            .args(["delete", RUN_KEY, "/v", "NPU_FG", "/f"])
+            .args(["delete", RUN_KEY, "/v", NEXT_RUN_VALUE, "/f"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
         let _ = std::fs::remove_file(app_dir().join("run_autostart.vbs"));

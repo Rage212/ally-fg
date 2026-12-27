@@ -8,3 +8,7 @@
 onnxruntime_c_api.h
 parse_ort.py
 run_rust_npu_test.py
+
+
+/installer-stage/
+/installer-dist/

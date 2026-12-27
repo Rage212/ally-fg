@@ -1,4 +1,4 @@
-# Ally FrameGen Next (0.5.0 experimental)
+# Ally FrameGen Next (0.5.1 experimental)
 
 Experimental MIT-licensed development fork based on [Ally FrameGen v0.4.4](https://github.com/sdil87/ally-fg) by SDil.
 
@@ -14,4 +14,8 @@ See [UPSTREAM_README.md](UPSTREAM_README.md) for the original documentation and 
 
 ## Windows test builds
 
-Open the **Actions** tab, choose **Windows build and tests**, and download the artifact from a successful run. It contains the replacement executable and checksums, not the upstream runtime. Follow DEVELOPMENT.md to test it using a copy of the matching upstream v0.4.4 runtime.
+Open the **Actions** tab and choose **Windows build and tests**. Download the **ally-fg-next-installer** artifact from a successful run, extract it and run the setup EXE. It includes the checksum-verified upstream XDNA 2 runtime pack. The AMD NPU driver and Windows ML AMD execution provider must already be installed; Setup does not install drivers or alter Windows settings.
+
+Setup installs per-user in LocalAppData and creates Start menu shortcuts, with an optional desktop shortcut. Launch starts with frame generation disabled in the tray; use View + R3 to enable, View + Menu for settings. Quit the original Ally FrameGen and disable its BOOT option before switching. Both versions use the same single-instance lock, but Next now uses a separate startup entry. Uninstall via Windows Settings; user-created configuration files are kept. The installer is unsigned.
+
+The **ally-fg-next-windows** artifact remains available as a replacement executable for portable testing.
