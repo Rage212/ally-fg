@@ -1,190 +1,36 @@
-<h1 align="center"><img src="assets/icon.png" width="48" align="absmiddle" alt=""> &nbsp;Ally FrameGen</h1>
+# Ally FrameGen Next (0.5.6 experimental)
 
-<p align="center">
-  <strong>More FPS. Same power budget.</strong><br>
-  NPU-powered frame generation for the ROG Xbox Ally X and other Windows 11 handhelds with AMD XDNA 2.
-</p>
+Experimental MIT-licensed development fork based on [Ally FrameGen v0.4.4](https://github.com/sdil87/ally-fg) by SDil.
 
-<p align="center">
-  <a href="assets/menu-fh6.png"><img src="assets/ally-x.png" width="620" alt="ROG Xbox Ally X running Forza Horizon 6 with the Ally FrameGen overlay. View the menu up close."></a>
-</p>
+A new controller-first GPU settings panel, experimental bounded predictive mode, adaptive motion refinement, overload protection and better benchmark diagnostics. Existing capture-based NPU backend retained. No native FSR hook or new trained model is included yet.
 
-<p align="center">
-  <a href="#install"><strong>Install</strong></a> &nbsp;·&nbsp;
-  <a href="#uninstall">Uninstall</a> &nbsp;·&nbsp;
-  <a href="#controls">Controls</a> &nbsp;·&nbsp;
-  <a href="#which-mode-should-i-use">Modes</a> &nbsp;·&nbsp;
-  <a href="#performance-at-13-w">Benchmarks</a> &nbsp;·&nbsp;
-  <a href="#common-questions">FAQ</a>
-</p>
+**Source only. Not compiled or validated on actual Windows/NPU hardware.** See [DEVELOPMENT.md](DEVELOPMENT.md) for build, safety, runtime prerequisites and roadmap.
 
-- **More GPU headroom for your game.** The NPU handles AI motion estimation to keep GPU overhead low.
-- **No DLL swaps or injection.** Ally FrameGen runs as a separate overlay and leaves your game files untouched.
-- **Designed for responsive controls.** A short render queue helps limit the delay between input and what you see.
+See [UPSTREAM_README.md](UPSTREAM_README.md) for the original documentation and [LICENSE](LICENSE) for attribution. The original screenshots are hosted in the upstream repository.
 
-## What you need
+## Interface preview
 
-- **Windows 11** and an **AMD XDNA 2 NPU**. Tested on the ROG Xbox Ally X with the Ryzen AI Z2 Extreme.
-- The AMD NPU driver and the Windows ML AMD NPU Execution Provider.
-- A game in **Borderless Windowed** or **Windowed** mode.
+![Illustrative interface mockup (not a hardware screenshot)](ui-preview.png)
 
-## Install
+## Windows test builds
 
-Ally FrameGen is portable. No installer is needed.
+Open the **Actions** tab and choose **Windows build and tests**. Download the **ally-fg-next-installer** artifact from a successful run, extract it and run the setup EXE. It includes the checksum-verified upstream XDNA 2 runtime pack. The upstream runtime-v1 pack includes the base motion model, not the optional block1 refinement model. Adaptive refinement remains unavailable without that matching optional model. The AMD NPU driver and Windows ML AMD execution provider must already be installed; Setup does not install drivers or alter Windows settings.
 
-1. Download the Windows x64 package from [Releases](https://github.com/sdil87/ally-fg/releases). If the app and runtime ZIP are listed separately, download both from the same release.
-2. Extract the ZIP into its own folder, such as `Documents\Ally FrameGen`. Make sure `ally_fg.exe` is next to `onnxruntime.dll` and the `.onnx` files.
-3. Open your game. Double-click `ally_fg.exe`, then switch back to the game.
+Setup installs per-user in LocalAppData and creates Start menu shortcuts, with an optional desktop shortcut. Launch starts with frame generation disabled in the tray; use View + R3 to enable, View + Menu for settings. Quit the original Ally FrameGen and disable its BOOT option before switching. Both versions use the same single-instance lock, but Next now uses a separate startup entry. Uninstall via Windows Settings; user-created configuration files are kept. The installer is unsigned.
 
-**Frame generation is already on.** Look for the FPS counter in the top-left corner.
+The **ally-fg-next-windows** artifact remains available as a replacement executable for portable testing.
 
-In a game, try a slow camera turn. At **40 captured FPS**, the default **2X** mode aims for **80 FPS** on screen. Press **Alt + Page Up** to turn frame generation off, then again to compare.
+## Controller menu focus
+Opening the menu requests normal Windows foreground focus; closing with B or View + Menu waits until the buttons are released before restoring the previous foreground window. Switching to another window closes the menu without stealing focus. The menu displays whether foreground focus was obtained. Windows can deny foreground activation, and games using background XInput can still receive input; this is not device-exclusive input capture. Use borderless windowed mode, or launch with `--no-menu-focus` if a game does not tolerate focus changes.
 
-## Uninstall
+## Automatic Next update channel
+From v0.5.3, the installed app checks the public Rage212/ally-fg experimental releases while frame generation is off (startup and every six hours idle), or right-click the tray icon and choose **Check for updates (Next channel)**. The updater compares numeric versions, validates the GitHub release asset SHA-256 and size, and asks before downloading/installing. It asks the running app to exit, runs the verified installer and restarts with FG off. No GitHub login/token is needed. Use `--no-update-check` to disable automatic checks. Only newer, published `next-vX.Y.Z` prereleases are eligible. Installers are unsigned; asset hashes establish integrity, not independent publisher authentication.
 
-1. If you enabled **BOOT**, turn it off in the app menu. You can also right-click the tray icon and uncheck **Start at Windows Boot**.
-2. Right-click the tray icon and choose **Quit Ally FrameGen**, or press **Ctrl + Alt + Q**.
-3. To keep your settings, copy `ally_fg.cfg` and `ally_fg_profiles.ini` somewhere else.
-4. Delete the folder you created during installation.
+## Tile HUD and predictive diagnostics
+The menu uses a two-column grid: D-pad moves, A changes, X goes to the previous multiplier, B closes. The three HUD tiles show captured FPS, successful overlay submissions (not displayed/unique FPS), and generated or predicted submissions per second. Prediction allows up to 90% of the measured interval, capped at 30ms. The flow must still match the latest captured frame, and scene cuts/static content fall back to raw. Split-screen now supports prediction; the right side is raw. The menu shows the dominant prediction rejection reason if no prediction succeeded. A local last-session-stats.json is written when the app exits normally; no diagnostic upload.
 
-## Controls
+## 60-second comparison benchmark
+Enable FG, choose a fixed multiplier (e.g. 3x), stay in the same scene and press View + X or use the tray Start/stop 60s benchmark. Repeat the same camera movement for both halves: 5s warm-up + 25s balanced, then 5s warm-up + 25s predictive. It holds the requested multiplier and motion refinement constant (predictive load protection may reduce actual presentation cadence), temporarily turns off split comparison and adaptive refinement, and restores preferences afterwards. A second View + X or opening settings cancels the run. The HUD shows phase and remaining seconds; after **BENCH REPORT SAVED**, right-click the tray icon and select **Open benchmark reports**. Share benchmark-latest.json manually if you want help. The game executable name and timing counters are local only (no screenshots, input recordings, uploads, TDP or measured power/latency).
 
-![Hold View and press Menu to open settings. Hold View and click the right stick to toggle frame generation. Keyboard shortcuts are Alt + Page Down and Alt + Page Up.](assets/controller-shortcuts.svg)
-
-**View** is the button with two overlapping rectangles, sometimes called **Select** or **Back**. **Menu** has three horizontal lines. Hold View and tap Menu to open settings.
-
-| D-pad ↑ ↓ | D-pad ← → or A | B |
-|:---:|:---:|:---:|
-| Select a row | Change the setting | Close the menu |
-
-<details>
-<summary><strong>All shortcuts and tray controls</strong></summary>
-
-| Action | Controller | Keyboard |
-|---|---|---|
-| Turn frame generation on or off | View + press the right stick | Alt + Page Up |
-| Open or close the menu | View + Menu | Alt + Page Down |
-| Switch to 2X or 3X | View + D-pad Down or Up | Ctrl + Alt + 2 or 3 |
-| Compare both views side by side | Choose **SPLIT** in the menu | Ctrl + Alt + C |
-| Quit the app | — | Ctrl + Alt + Q |
-
-Right-click the icon in the Windows system tray to toggle frame generation, open the menu or quit.
-
-</details>
-
-**ROG Ally tip** — In Armoury Crate SE, map the rear buttons **M1** and **M2** to **Alt + Page Up** and **Alt + Page Down**. That gives you one button for frame generation and one for the menu.
-
-## FPS and frame times
-
-<p align="center">
-  <img src="assets/fps-fh6.png" width="588" alt="Example overlay showing 40 captured FPS, 80 output FPS and a green frame-time graph with a yellow bump and a red spike.">
-</p>
-
-| In this example | What it means |
-|---|---|
-| **40** in white | The app captures 40 frames per second. |
-| **80** in green | The app outputs 80 frames per second, including generated frames. |
-| **Graph** | Each bar shows the time between output frames. A taller bar means a longer wait. Green is near or below the target, yellow is slower, and red marks a spike. |
-
-You can hide the counter and graph separately with **FPS** and **GRAPH** in the menu.
-
-## Which mode should I use?
-
-Start with **MODE** set to **2X**. For games, aim for at least **30 captured FPS**. Extra frames can make camera movement look smoother, but the game still processes input at its own pace.
-
-| Mode | What it does |
-|---|---|
-| **2X · 3X · 4X** | Targets a multiple of the captured frame rate, up to 120 FPS. |
-| **A60 · A72 · A90 · A120** | Targets a specific output rate. For example, A90 aims for 90 FPS as the game’s frame rate changes. |
-
-The app remembers your mode, FPS counter and graph preferences for each game.
-
-## Try it on YouTube
-
-Ally FrameGen also works with YouTube in your browser. Try a video with a slow camera pan, like a drone shot over a city. Let the player controls fade away, then press **Alt + Page Up** to compare how smoothly the buildings move across the screen. No browser extension needed.
-
-Start with **2X**. If the white counter reads **30**, the app aims for **60 FPS** on screen. Playback speed stays the same.
-
-The white counter tracks screen updates, so it can differ from the video's own frame rate. A moving cursor or an animated page can change the reading.
-
-## Performance at 13 W
-
-On the **ROG Xbox Ally X** in 13 W Silent mode, Ally FrameGen 2X raised the displayed frame rate in *Death Stranding Director’s Cut* from **42.1 to 74.9 FPS at 1080p** and from **51.3 to 89.4 FPS at 900p**.
-
-Across both resolutions, the game’s own frame rate dropped by an estimated **11–13%** with Ally FrameGen, **23–25%** with OptiScaler and **about 31%** with Lossless Scaling. We estimated the game’s frame rate by dividing the 2X output by two.
-
-<p align="center">
-  <a href="assets/visuals/01_benchmark_13w.png#gh-light-mode-only"><img src="assets/visuals/01_benchmark_13w.png" width="840" alt="2X output at 1080p and 900p, respectively. Ally FrameGen reached 74.9 and 89.4 FPS, OptiScaler reached 63.3 and 79.5 FPS, and Lossless Scaling reached 58.2 and 71.2 FPS."></a>
-  <a href="assets/visuals/01_benchmark_13w-dark.png#gh-dark-mode-only"><img src="assets/visuals/01_benchmark_13w-dark.png" width="840" alt="2X output at 1080p and 900p, respectively. Ally FrameGen reached 74.9 and 89.4 FPS, OptiScaler reached 63.3 and 79.5 FPS, and Lossless Scaling reached 58.2 and 71.2 FPS."></a>
-</p>
-
-<sub>Ally FrameGen v0.4.3-rc.1 · FSR 3.1 Quality · 120 Hz VRR · 15-second PresentMon runs with the same camera rotation and save.</sub>
-
-## How it works
-
-When the GPU handles both the game and frame generation, it has less time to render each game frame. That matters most when you’re playing at low power.
-
-Ally FrameGen uses the **AMD XDNA 2 NPU** to track how objects move between frames while the GPU keeps rendering the game. The GPU then uses that motion data to draw extra frames. It also checks for fine details that stay in place, like a crosshair, to help keep them steady.
-
-<p align="center">
-  <a href="assets/visuals/02_npu_offload_flow.png#gh-light-mode-only"><img src="assets/visuals/02_npu_offload_flow.png" width="840" alt="The GPU captures game frames and sends them to the NPU for motion estimation. The GPU uses that motion data to draw intermediate frames."></a>
-  <a href="assets/visuals/02_npu_offload_flow-dark.png#gh-dark-mode-only"><img src="assets/visuals/02_npu_offload_flow-dark.png" width="840" alt="The GPU captures game frames and sends them to the NPU for motion estimation. The GPU uses that motion data to draw intermediate frames."></a>
-</p>
-
-## Common questions
-
-**The FPS counter is high, but the controls feel slow. What helps?**
-
-Check the first number on the counter. If it’s below 30, try lowering the game’s graphics settings or render resolution. Fast turns can also show visual artifacts when the game’s frame rate is low.
-
-**I opened the app, but there’s no window.**
-
-The app runs in the system tray. Look under the hidden icons near the Windows clock. If you see the icon but no overlay, check that the game is in windowed or borderless mode and that **FG** and **FPS** are on in the menu.
-
-**The app reports an NPU startup error.**
-
-Check that the runtime ZIP is extracted and the files below are in the same folder. If they’re present, check your AMD NPU driver and the Windows ML provider (`Microsoft.WinML.AMD.NPU.EP.Framework`).
-
-```text
-ally_fg.exe
-onnxruntime.dll
-rife_encode_384x224_ctx.onnx
-rife_block0_384x224_ctx.onnx
-```
-
-**Can I use it in multiplayer games?**
-
-Ally FrameGen captures the screen and draws an overlay without injecting code into the game. Check your game’s rules for third-party overlays before using it online.
-
-**How do I start Ally FrameGen with Windows?**
-
-Enable **BOOT** in the menu. The app starts in the tray with frame generation off.
-
-**How do I update without losing my settings?**
-
-Quit the app and replace the app and runtime files together. Keep `ally_fg.cfg` and `ally_fg_profiles.ini` in the same folder.
-
-<details>
-<summary><strong>Build from source</strong></summary>
-
-On Windows, run the following command from the project folder with Rust and the MSVC build tools installed.
-
-```powershell
-cargo build --release --locked
-```
-
-Copy `target\release\ally_fg.exe` into the extracted runtime folder. The runtime files are distributed separately from the source code.
-
-To start in the tray with frame generation off, run this from the runtime folder.
-
-```powershell
-.\ally_fg.exe --start-hidden
-```
-
-</details>
-
-## License
-
-[MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
-
-<sub>Preview images from <a href="https://rog.asus.com/us/gaming-handhelds/rog-ally/rog-xbox-ally-x-2025/gallery/">ASUS</a> and <a href="https://store.steampowered.com/app/2483190/Forza_Horizon_6/">Forza Horizon 6</a>. Overlay values are illustrative.</sub>
+## Motion stability (v0.5.6)
+Predictive mode treats the chosen multiplier as a ceiling and drops to at most 2x when motion readiness consumes too much of the source interval. The capture loop checks more frequently in predictive mode, and the scheduler avoids catch-up bursts. Both warp paths attenuate unreliable motion; difficult regions can retain real-frame pixels instead of stretching. These are experimental heuristics, not a new model or a guarantee of improved image quality or power. For a 36–44 FPS game, test Balanced 2x first, uncapped, and compare to Predictive.

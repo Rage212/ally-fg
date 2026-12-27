@@ -18,3 +18,6 @@ Ally FrameGen incorporates or links against the following third-party open-sourc
 - **`windows` (`windows-rs`)** — Copyright (c) Microsoft Corporation — Dual-licensed under MIT OR Apache-2.0 (`https://github.com/microsoft/windows-rs`)
 - **`libloading`** — Copyright (c) Simonas Kazlauskas — ISC License (`https://github.com/nagisa/rust_libloading`)
 - **`winresource`** (build-time only) — MIT License (`https://github.com/mxre/winres`)
+
+
+- HUD atlas: DejaVu Sans Mono (generated raster glyphs); see assets/FONT-LICENSE.txt.

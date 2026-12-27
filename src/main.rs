@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ort_npu;
+mod policy;
+mod benchmark;
 
 use ort_npu::{NpuFlowEngine, ENC_H, ENC_W, FLOW_H, FLOW_W};
 use std::collections::BTreeMap;
@@ -36,7 +38,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Input::XboxController::{
     XInputGetState, XInputSetState, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BACK,
     XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT,
-    XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_RIGHT_THUMB, XINPUT_GAMEPAD_START, XINPUT_STATE,
+    XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_RIGHT_THUMB, XINPUT_GAMEPAD_START, XINPUT_GAMEPAD_X, XINPUT_STATE,
     XINPUT_VIBRATION,
 };
 use windows::Win32::UI::Shell::{
@@ -45,6 +47,10 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WM_TRAYICON: u32 = WM_APP + 1;
+const WM_UPDATE_QUIT: u32 = WM_APP + 2;
+const IDM_TRAY_UPDATE: usize = 105;
+const IDM_TRAY_BENCH: usize = 106;
+const IDM_TRAY_REPORTS: usize = 107;
 const IDM_TRAY_TOGGLE: usize = 101;
 const IDM_TRAY_MENU: usize = 102;
 const IDM_TRAY_QUIT: usize = 103;
@@ -52,6 +58,8 @@ const IDM_TRAY_BOOT: usize = 104;
 
 static AUTOSTART_STATE: AtomicBool = AtomicBool::new(false);
 static USE_BLOCK1: AtomicBool = AtomicBool::new(true);
+static LATENCY_MODE: AtomicBool = AtomicBool::new(false);
+static ADAPT_QUALITY: AtomicBool = AtomicBool::new(false);
 static PENDING_ACTION: AtomicU32 = AtomicU32::new(0); // 1=toggle, 2=2x, 3=3x, 4=quit, 5=split, 6=menu, 7=autostart
 
 const HLSL_SRC: &str = r#"
@@ -61,6 +69,7 @@ Texture2D<float4> tFlow : register(t2);
 Texture2D<float> tMask : register(t3);
 Texture2D td0 : register(t4);
 Texture2D td1 : register(t5);
+Texture2D<float> tFont : register(t6);
 SamplerState samp : register(s0);
 
 cbuffer Params : register(b0) {
@@ -75,6 +84,14 @@ cbuffer Params : register(b0) {
     int uMenuOpen;
     int uMenuSel;
     int uFlags; // bit0=block1, bit1=fg_on, bit3=show_graph, bit4=autostart_on
+    int uGenFps;
+    int uPredFps;
+    int uPredReason;
+    int uPredPercent;
+    int uBenchPhase;
+    int uBenchSeconds;
+    int uBenchPad0;
+    int uBenchPad1;
     float4 uGraph[16]; // 64 recent frametime samples in ms
 };
 
@@ -118,97 +135,102 @@ bool sample_glyph(int g, int cx, int cy) {
     return ((GLYPHS[g] >> bit) & 1u) != 0u;
 }
 
-int menu_char(int row, int col) {
-    // 6 rows: MODE / SPLIT / GRAPH / FPS / BOOT / FG
-    if (col == 0) return (row == uMenuSel) ? 30 : 11;
-    if (col == 1) return 11;
-    int fg = (uFlags & 2);
-    int gr = (uFlags & 8);
-    int au = (uFlags & 16);
-    if (row == 0) { // MODE : 2X / 3X / 4X / A60 / A72 / A90 / A120
-        static const int L[7] = {20, 22, 14, 15, 11, 28, 11};
-        if (col < 9) return L[col - 2];
-        if (uModeIdx == 0) { if (col == 9) return 2; if (col == 10) return 27; return 11; }
-        if (uModeIdx == 1) { if (col == 9) return 3; if (col == 10) return 27; return 11; }
-        if (uModeIdx == 5) { if (col == 9) return 4; if (col == 10) return 27; return 11; }
-        if (uModeIdx == 6) { if (col == 9) return 12; if (col == 10) return 6; if (col == 11) return 0; return 11; }
-        if (uModeIdx == 2) { if (col == 9) return 12; if (col == 10) return 7; if (col == 11) return 2; return 11; }
-        if (uModeIdx == 3) { if (col == 9) return 12; if (col == 10) return 9; if (col == 11) return 0; return 11; }
-        if (col == 9) return 12; if (col == 10) return 1; if (col == 11) return 2; if (col == 12) return 0;
-        return 11;
-    }
-    if (row == 1) { // SPLIT: OFF / ON
-        static const int L[7] = {24, 23, 19, 18, 25, 28, 11};
-        if (col < 9) return L[col - 2];
-        if (col == 9) return 22;
-        if (uSplit != 0) { return (col == 10) ? 21 : 11; }
-        return (col == 10 || col == 11) ? 16 : 11;
-    }
-    if (row == 2) { // GRAPH: ON / OFF
-        static const int L[7] = {17, 32, 12, 23, 31, 28, 11};
-        if (col < 9) return L[col - 2];
-        if (col == 9) return 22;
-        if (gr != 0) { return (col == 10) ? 21 : 11; }
-        return (col == 10 || col == 11) ? 16 : 11;
-    }
-    if (row == 3) { // FPS  : ON / OFF
-        static const int L[7] = {16, 23, 24, 11, 11, 28, 11};
-        if (col < 9) return L[col - 2];
-        if (col == 9) return 22;
-        if (uShowFps != 0) { return (col == 10) ? 21 : 11; }
-        return (col == 10 || col == 11) ? 16 : 11;
-    }
-    if (row == 4) { // BOOT : ON / OFF
-        static const int L[7] = {13, 22, 22, 25, 11, 28, 11};
-        if (col < 9) return L[col - 2];
-        if (col == 9) return 22;
-        if (au != 0) { return (col == 10) ? 21 : 11; }
-        return (col == 10 || col == 11) ? 16 : 11;
-    }
-    if (row == 5) { // FG   : ON / OFF
-        static const int L[7] = {16, 17, 11, 11, 11, 28, 11};
-        if (col < 9) return L[col - 2];
-        if (col == 9) return 22;
-        if (fg != 0) { return (col == 10) ? 21 : 11; }
-        return (col == 10 || col == 11) ? 16 : 11;
-    }
-    return 11;
+static const int UI_LABELS[160] = {70,82,65,77,69,32,77,85,76,84,73,80,76,73,69,82,32,32,32,32,83,80,76,73,84,32,67,79,77,80,65,82,73,83,79,78,32,32,32,32,70,82,65,77,69,32,84,73,77,69,32,71,82,65,80,72,32,32,32,32,70,80,83,32,67,79,85,78,84,69,82,32,32,32,32,32,32,32,32,32,83,84,65,82,84,32,65,84,32,76,79,71,73,78,32,32,32,32,32,32,70,82,65,77,69,32,71,69,78,69,82,65,84,73,79,78,32,32,32,32,76,79,87,32,76,65,84,69,78,67,89,32,32,32,32,32,32,32,32,32,77,79,84,73,79,78,32,81,85,65,76,73,84,89,32,32,32,32,32,32};
+static const int UI_VALUES[180] = {50,88,32,32,32,32,32,32,32,32,32,32,51,88,32,32,32,32,32,32,32,32,32,32,65,55,50,32,32,32,32,32,32,32,32,32,65,57,48,32,32,32,32,32,32,32,32,32,65,49,50,48,32,32,32,32,32,32,32,32,52,88,32,32,32,32,32,32,32,32,32,32,65,54,48,32,32,32,32,32,32,32,32,32,79,70,70,32,32,32,32,32,32,32,32,32,79,78,32,32,32,32,32,32,32,32,32,32,80,82,69,68,73,67,84,32,32,32,32,32,66,65,76,65,78,67,69,68,32,32,32,32,70,65,83,84,32,32,32,32,32,32,32,32,82,69,70,73,78,69,32,32,32,32,32,32,65,68,65,80,84,73,86,69,32,32,32,32,85,78,65,86,65,73,76,65,66,76,69,32};
+static const int UI_TEXTS[960] = {65,76,76,89,32,70,82,65,77,69,71,69,78,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,78,80,85,32,77,79,84,73,79,78,32,69,78,71,73,78,69,32,32,32,32,32,32,32,32,32,32,32,32,32,67,65,80,84,85,82,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,79,85,84,80,85,84,32,83,85,66,77,73,84,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,66,32,67,76,79,83,69,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,68,80,65,68,32,83,69,76,69,67,84,32,32,32,65,32,78,69,88,84,32,32,32,88,32,66,65,67,75,32,69,88,80,69,82,73,77,69,78,84,65,76,32,80,82,69,68,73,67,84,73,79,78,32,32,32,32,32,32,32,83,84,65,78,68,65,82,68,32,73,78,84,69,82,80,79,76,65,84,73,79,78,32,32,32,32,32,32,32,32,77,69,78,85,32,70,79,67,85,83,69,68,32,45,32,78,79,84,32,69,88,67,76,85,83,73,86,69,32,32,66,65,67,75,71,82,79,85,78,68,32,73,78,80,85,84,32,80,79,83,83,73,66,76,69,32,32,32,32,32,82,69,65,76,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,79,85,84,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,71,69,78,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,80,82,69,68,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,80,82,69,68,73,67,84,73,79,78,32,65,67,84,73,86,69,32,32,32,32,32,32,32,32,32,32,32,32,32,78,79,32,86,65,76,73,68,32,77,79,84,73,79,78,32,80,65,73,82,32,32,32,32,32,32,32,32,32,32,87,65,73,84,73,78,71,32,70,79,82,32,67,85,82,82,69,78,84,32,70,76,79,87,32,32,32,32,32,32,80,82,69,68,73,67,84,32,84,79,79,32,69,65,82,76,89,32,32,32,32,32,32,32,32,32,32,32,32,32,77,79,84,73,79,78,32,70,76,79,87,32,84,79,79,32,76,65,84,69,32,32,32,32,32,32,32,32,32,32,83,84,65,84,73,67,32,79,82,32,83,67,69,78,69,32,67,85,84,32,32,32,32,32,32,32,32,32,32,32,73,78,86,65,76,73,68,32,77,79,84,73,79,78,32,73,78,84,69,82,86,65,76,32,32,32,32,32,32,32,80,82,69,68,73,67,84,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,71,69,78,69,82,65,84,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,80,82,69,68,73,67,84,73,79,78,32,79,70,70,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,66,69,78,67,72,32,87,65,82,77,85,80,32,66,65,76,65,78,67,69,68,32,32,32,32,32,32,32,32,32,66,69,78,67,72,32,66,65,76,65,78,67,69,68,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,66,69,78,67,72,32,87,65,82,77,85,80,32,80,82,69,68,73,67,84,32,32,32,32,32,32,32,32,32,32,66,69,78,67,72,32,80,82,69,68,73,67,84,73,86,69,32,32,32,32,32,32,32,32,32,32,32,32,32,32,66,69,78,67,72,32,82,69,80,79,82,84,32,83,65,86,69,68,32,32,32,32,32,32,32,32,32,32,32,32,66,69,78,67,72,32,82,69,80,79,82,84,32,70,65,73,76,69,68,32,32,32,32,32,32,32,32,32,32,32,66,69,78,67,72,32,67,65,78,67,69,76,69,68,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,69,78,65,66,76,69,32,70,71,32,70,73,82,83,84,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32};
+
+float glyph_alpha(int code, float2 p, float scale) {
+    if (code < 32 || code > 127) return 0.0;
+    float2 q=p/scale;
+    if (any(q<0.0) || q.x>=24.0 || q.y>=32.0) return 0.0;
+    int k=code-32;
+    return tFont.SampleLevel(samp,(float2((k%16)*24,(k/16)*32)+q+0.5)/float2(384,192),0);
 }
+float text_alpha(float2 p, float scale, int group, int row) {
+    float advance=15.0*scale;
+    if (p.x<0 || p.y<0 || p.y>=32*scale) return 0;
+    int col=(int)(p.x/advance);
+    int code=32;
+    if (group==0 && col<20) code=UI_LABELS[row*20+col];
+    else if(group==1 && col<12) code=UI_VALUES[row*12+col];
+    else if(group==2 && col<30) code=UI_TEXTS[row*30+col];
+    return glyph_alpha(code,float2(p.x-col*advance+4.0*scale,p.y),scale);
+}
+float number_alpha(float2 p, int n, float scale) {
+    float advance=17*scale;
+    if(p.x<0||p.y<0||p.y>=32*scale) return 0;
+    int c=(int)(p.x/advance);
+    if(c>2) return 0;
+    n=clamp(n,0,999);
+    int code=c==0?(n>=100?48+n/100:32):c==1?(n>=10?48+(n/10)%10:32):48+n%10;
+    return glyph_alpha(code,float2(p.x-c*advance+3*scale,p.y),scale);
+}
+float rr(float2 p,float2 origin,float2 size,float radius){
+    float2 d=abs(p-origin-size*0.5)-(size*0.5-radius);
+    return 1.0-smoothstep(-0.5,0.5,length(max(d,0.0))+min(max(d.x,d.y),0.0)-radius);
+}
+float3 ink(float3 base,float alpha,float3 color){return lerp(base,color,saturate(alpha));}
+int row_value(int row){
+    if(row==0)return clamp(uModeIdx,0,6);
+    if(row==1)return uSplit!=0?8:7;
+    if(row==2)return (uFlags&8)!=0?8:7;
+    if(row==3)return uShowFps!=0?8:7;
+    if(row==4)return (uFlags&16)!=0?8:7;
+    if(row==5)return (uFlags&2)!=0?8:7;
+    if(row==6)return (uFlags&32)!=0?9:10;
+    if((uFlags&128)==0)return 14;
+    if((uFlags&64)!=0)return 13;
+    return (uFlags&1)!=0?12:11;
+}
+float3 draw_menu_hud(float3 base,float2 pos) {
+    float scale=clamp(uRes.y/1080.0,0.6,1.15);
+    float2 p=(pos-float2(16,67))/scale;
+    if(any(p < -4.0)||p.x>650||p.y>624)return base;
+    float3 dark=float3(0.026,0.036,0.052);
+    float3 card=float3(0.058,0.079,0.105);
+    float3 accent=float3(0.28,0.88,0.76);
+    float3 textCol=float3(0.92,0.95,0.98);
+    float3 muted=float3(0.57,0.66,0.73);
+    float3 edge=float3(0.12,0.18,0.22);
+    bool pred=(uFlags&32)!=0;
+    float3 col=ink(base,rr(p,float2(0,0),float2(646,620),20)*0.99,dark);
+    col=ink(col,rr(p,float2(19,19),float2(6,46),3),accent);
+    col=ink(col,text_alpha(p-float2(34,12),1.28,2,0),textCol);
+    col=ink(col,text_alpha(p-float2(35,43),0.83,2,1),muted);
 
-float3 draw_menu_hud(float3 base, float2 pos) {
-    int mx = int(pos.x) - 14;
-    int my = int(pos.y) - 52;
-    if (mx < 0 || my < 0 || mx >= 196 || my >= 167) return base;
-
-    bool border = (mx == 0 || my == 0 || mx == 195 || my == 166);
-    float3 bg = border ? float3(0.28, 0.72, 0.95) : float3(0.03, 0.04, 0.07);
-    float3 col = lerp(base, bg, border ? 0.90 : 0.80);
-
-    int ry = my - 10;
-    if (ry < 0 || ry >= 150) return col;
-    int row = ry / 25;
-    int ly = ry - row * 25;
-    if (row == uMenuSel) {
-        col = lerp(col, float3(0.10, 0.36, 0.52), 0.55);
+    for(int metric=0;metric<3;metric++){
+        float x=18+metric*207;
+        col=ink(col,rr(p,float2(x,82),float2(196,79),13),edge);
+        col=ink(col,rr(p,float2(x+1,83),float2(194,77),12),card);
+        int label=metric==0?2:(metric==1?3:(pred?21:22));
+        int value=metric==0?uRealFps:(metric==1?uOutFps:(pred?uPredFps:uGenFps));
+        col=ink(col,text_alpha(p-float2(x+10,89),0.73,2,label),muted);
+        col=ink(col,number_alpha(p-float2(x+10,109),value,1.40),accent);
     }
-    int tx = mx - 10;
-    int ty = ly - 5;
-    if (tx < 0 || ty < 0 || ty >= 15) return col;
-    int slot = tx / 12;
-    int lx = tx - slot * 12;
-    if (slot < 0 || slot >= 14 || lx >= 9) return col;
-    int g = menu_char(row, slot);
-    if (sample_glyph(g, lx / 3, ty / 3)) {
-        float3 fg = (row == uMenuSel) ? float3(0.40, 1.0, 0.70) : float3(0.90, 0.93, 0.97);
-        if (slot >= 9) fg = (row == uMenuSel) ? float3(1.0, 0.95, 0.35) : float3(0.35, 0.85, 1.0);
-        return fg;
+
+    int row=(int)((p.y-177)/91);
+    int column=p.x>=322.0?1:0;
+    int item=row*2+column;
+    if(p.y>=177 && p.y<541 && item>=0 && item<8){
+        float2 origin=float2(18+column*310,177+row*91);
+        bool selected=item==uMenuSel;
+        col=ink(col,rr(p,origin,float2(300,82),12),selected?accent:edge);
+        col=ink(col,rr(p,origin+float2(2,2),float2(296,78),10),selected?float3(0.09,0.20,0.21):card);
+        col=ink(col,text_alpha(p-origin-float2(12,9),0.82,0,item),muted);
+        col=ink(col,text_alpha(p-origin-float2(12,36),1.18,1,row_value(item)),selected?accent:textCol);
+        col=ink(col,rr(p,origin+float2(274,10),float2(13,13),4),selected?accent:edge);
     }
+    int status=pred?((uPredPercent>0)?14:clamp(uPredReason+14,15,20)):23;
+    col=ink(col,text_alpha(p-float2(18,544),0.77,2,status),pred&&uPredPercent==0?float3(1.0,0.72,0.38):accent);
+    col=ink(col,text_alpha(p-float2(347,544),0.68,2,((uFlags&256)!=0)?8:9),muted);
+    col=ink(col,text_alpha(p-float2(18,577),0.82,2,5),textCol);
+    col=ink(col,text_alpha(p-float2(515,577),0.82,2,4),muted);
     return col;
 }
 
 // SteamOS Gamescope-style live frametime graph (64 samples, 0..33ms) next to FPS pill!
 float3 draw_frametime_graph(float3 base, float2 pos) {
-    int gx = int(pos.x) - 146;
+    int gx = int(pos.x) - 239;
     int gy = int(pos.y) - 14;
     if (gx < 0 || gy < 0 || gx >= 134 || gy >= 31) return base;
 
@@ -245,57 +267,33 @@ float3 draw_frametime_graph(float3 base, float2 pos) {
 }
 
 float3 draw_fps_hud(float3 base, float2 pos) {
-    int bx = int(pos.x) - 14;
-    int by = int(pos.y) - 14;
-    if (bx < 0 || by < 0 || bx >= 126 || by >= 31) return base;
-
-    // Dark semi-transparent pill with 1px subtle border
-    bool border = (bx == 0 || by == 0 || bx == 125 || by == 30);
-    float3 bg = border ? float3(0.20, 0.24, 0.30) : float3(0.03, 0.04, 0.06);
-    float3 col = lerp(base, bg, border ? 0.85 : 0.72);
-
-    int tx = bx - 9;
-    int ty = by - 8;
-    if (tx < 0 || ty < 0 || ty >= 15) return col;
-
-    int slot = tx / 12;
-    int lx = tx - slot * 12;
-    if (slot < 0 || slot >= 9 || lx >= 9) return col;
-    int gx = lx / 3;
-    int gy = ty / 3;
-
-    int r = clamp(uRealFps, 0, 999);
-    int o = clamp(uOutFps, 0, 999);
-
-    int glyph = -1;
-    float3 fg = float3(0.95, 0.97, 1.0);
-    if (slot == 0) {
-        if (r >= 100) glyph = (r / 100) % 10;
-    } else if (slot == 1) {
-        if (r >= 10) glyph = (r / 10) % 10;
-    } else if (slot == 2) {
-        glyph = r % 10;
-    } else if (slot == 4) {
-        glyph = 10; // '/'
-        fg = float3(0.35, 0.82, 1.0);
-    } else if (slot == 6) {
-        glyph = (o >= 100) ? ((o / 100) % 10) : ((o >= 10) ? ((o / 10) % 10) : (o % 10));
-        fg = float3(0.25, 1.0, 0.45);
-    } else if (slot == 7) {
-        if (o >= 100) glyph = (o / 10) % 10;
-        else if (o >= 10) glyph = o % 10;
-        fg = float3(0.25, 1.0, 0.45);
-    } else if (slot == 8) {
-        if (o >= 100) glyph = o % 10;
-        fg = float3(0.25, 1.0, 0.45);
-    }
-
-    if (sample_glyph(glyph, gx, gy)) {
-        return fg;
-    }
+    float2 p=pos-float2(14,14);
+    if(any(p<0)||p.x>=216||p.y>=46)return base;
+    int tile=(int)(p.x/72.0);
+    float2 q=p-float2(tile*72,0);
+    bool pred=(uFlags&32)!=0;
+    int label=tile==0?10:(tile==1?11:(pred?13:12));
+    int value=tile==0?uRealFps:(tile==1?uOutFps:(pred?uPredFps:uGenFps));
+    float3 accent=float3(0.28,0.88,0.76);
+    float3 col=ink(base,rr(q,float2(0,0),float2(67,44),7)*0.96,float3(0.035,0.048,0.075));
+    col=ink(col,text_alpha(q-float2(7,3),0.54,2,label),float3(0.65,0.73,0.79));
+    col=ink(col,number_alpha(q-float2(5,18),value,0.78),tile==2&&value==0?float3(1.0,0.72,0.38):accent);
     return col;
 }
 
+float3 draw_benchmark_hud(float3 base,float2 pos) {
+    if(uBenchPhase==0 || uMenuOpen!=0)return base;
+    float2 p=pos-float2(14,66);
+    if(any(p<0)||p.x>=330||p.y>=42)return base;
+    float3 accent=float3(0.28,0.88,0.76);
+    float3 col=ink(base,rr(p,float2(0,0),float2(326,40),8)*0.94,float3(0.035,0.048,0.075));
+    col=ink(col,text_alpha(p-float2(10,8),0.79,2,23+clamp(uBenchPhase,1,8)),uBenchPhase>=6?float3(1.0,0.72,0.38):accent);
+    if(uBenchPhase<=4) {
+        col=ink(col,number_alpha(p-float2(270,8),uBenchSeconds,0.77),accent);
+        col=ink(col,rr(p,float2(10,33),float2(max(2.0,306.0*(60-uBenchSeconds)/60.0),3),1),accent);
+    }
+    return col;
+}
 float color_err(float3 a, float3 b) {
     float3 d = abs(a - b);
     return dot(d, float3(0.30, 0.59, 0.11));
@@ -330,11 +328,12 @@ float4 ps_copy(VSOut i) : SV_TARGET {
     if (uSplit != 0 && abs(i.pos.x - uRes.x * 0.5) < 1.5) {
         out_col = float3(0.20, 0.90, 1.0);
     }
-    if (i.pos.x < 286.0 && i.pos.y < 275.0) {
+    if (i.pos.x < 380.0 && i.pos.y < 275.0) {
         if (uShowFps != 0) { out_col = draw_fps_hud(out_col, i.pos.xy); }
         if ((uFlags & 8) != 0) { out_col = draw_frametime_graph(out_col, i.pos.xy); }
-        if (uMenuOpen != 0) { out_col = draw_menu_hud(out_col, i.pos.xy); }
     }
+    if (uBenchPhase != 0) { out_col = draw_benchmark_hud(out_col, i.pos.xy); }
+    if (uMenuOpen != 0) { out_col = draw_menu_hud(out_col, i.pos.xy); }
     return float4(out_col, 1.0);
 }
 
@@ -384,8 +383,13 @@ float4 ps_warp(VSOut i) : SV_TARGET {
         float3 c_ext = t1.Sample(samp, saturate(uv_ext)).rgb;
         float3 raw1_f = t1.Sample(samp, i.uv).rgb;
         float fb_err = length((float2(fl0.xy) + float2(fl0.zw)) * uRes);
-        float disocc = smoothstep(8.0, 24.0, fb_err);
-        out_col = lerp(raw1_f, c_ext, v_ext * (1.0 - disocc * 0.65));
+        // Reduce rubber-sheet distortion in uncertain / discontinuous motion.
+        // Preserve rapid coherent motion; attenuate large displacement only when
+        // disagreement is also present. A rejected pixel keeps the real frame.
+        float motion_px = length((uv_ext - i.uv) * uRes);
+        float disagreement = smoothstep(5.0, 20.0, fb_err);
+        float risky = max(disagreement, smoothstep(18.0, 60.0, motion_px) * smoothstep(2.0, 9.0, fb_err));
+        out_col = lerp(raw1_f, c_ext, v_ext * (1.0 - risky));
 
         // 1:1 thin static HUD / crosshair lock (same universal high-freq check)
         min16float3 raw1 = (min16float3)raw1_f;
@@ -469,6 +473,13 @@ float4 ps_warp(VSOut i) : SV_TARGET {
 
         // 2. Universal 1:1 thin static HUD / 1-2px crosshair lock (zero hardcoded coordinates!)
         min16float3 raw1 = (min16float3)t1.SampleLevel(samp, i.uv, 0).rgb;
+        // Conflicting warped colours AND inconsistent motion indicate unreliable
+        // geometry. Prefer the nearest real endpoint over stretching those pixels.
+        float uncertain = smoothstep(0.15, 0.34, float(best_err)) * smoothstep(8.0, 24.0, float(fb_err));
+        if (uncertain > 0.01) {
+            float3 real_near = uAlpha < 0.5 ? t0.SampleLevel(samp, i.uv, 0).rgb : float3(raw1);
+            out_col = lerp(out_col, real_near, uncertain);
+        }
         min16float3 d1_c = (min16float3)td1.SampleLevel(samp, i.uv, 0).rgb;
         min16float3 rhf_v = abs(raw1 - d1_c);
         min16float raw_hf = (rhf_v.r + rhf_v.g + rhf_v.b) * min16float(0.3333333);
@@ -489,11 +500,12 @@ float4 ps_warp(VSOut i) : SV_TARGET {
     if (uSplit != 0 && abs(i.pos.x - uRes.x * 0.5) < 1.5) {
         out_col = float3(0.20, 0.90, 1.0);
     }
-    if (i.pos.x < 286.0 && i.pos.y < 275.0) {
+    if (i.pos.x < 380.0 && i.pos.y < 275.0) {
         if (uShowFps != 0) { out_col = draw_fps_hud(out_col, i.pos.xy); }
         if ((uFlags & 8) != 0) { out_col = draw_frametime_graph(out_col, i.pos.xy); }
-        if (uMenuOpen != 0) { out_col = draw_menu_hud(out_col, i.pos.xy); }
     }
+    if (uBenchPhase != 0) { out_col = draw_benchmark_hud(out_col, i.pos.xy); }
+    if (uMenuOpen != 0) { out_col = draw_menu_hud(out_col, i.pos.xy); }
     return float4(out_col, 1.0);
 }
 "#;
@@ -511,6 +523,14 @@ struct ParamsCB {
     menu_open: i32,
     menu_sel: i32,
     flags: i32,
+    gen_fps: i32,
+    pred_fps: i32,
+    pred_reason: i32,
+    pred_percent: i32,
+    bench_phase: i32,
+    bench_seconds: i32,
+    bench_pad0: i32,
+    bench_pad1: i32,
     graph: [f32; 64],
 }
 
@@ -522,6 +542,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             SetCursor(None);
             LRESULT(1)
         }
+        WM_UPDATE_QUIT => { PENDING_ACTION.store(4, Ordering::Relaxed); LRESULT(0) }
         WM_TRAYICON => {
             let ev = (lparam.0 as u32) & 0xFFFF;
             if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
@@ -532,6 +553,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_MENU, w!("Open Menu (Alt+PgDn / View+Menu)"));
                     let boot_flags = MF_STRING | if AUTOSTART_STATE.load(Ordering::Relaxed) { MF_CHECKED } else { MF_UNCHECKED };
                     let _ = AppendMenuW(hmenu, boot_flags, IDM_TRAY_BOOT, w!("Start at Windows Boot"));
+                    let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_UPDATE, w!("Check for updates (Next channel)"));
+                    let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_BENCH, w!("Start/stop 60s benchmark (View+X)"));
+                    let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_REPORTS, w!("Open benchmark reports"));
                     let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
                     let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_QUIT, w!("Quit Ally FrameGen"));
                     let mut pt = POINT::default();
@@ -563,6 +587,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 IDM_TRAY_MENU => PENDING_ACTION.store(6, Ordering::Relaxed),
                 IDM_TRAY_BOOT => PENDING_ACTION.store(7, Ordering::Relaxed),
                 IDM_TRAY_QUIT => PENDING_ACTION.store(4, Ordering::Relaxed),
+                IDM_TRAY_UPDATE => PENDING_ACTION.store(8, Ordering::Relaxed),
+                IDM_TRAY_BENCH => PENDING_ACTION.store(9, Ordering::Relaxed),
+                IDM_TRAY_REPORTS => PENDING_ACTION.store(10, Ordering::Relaxed),
                 _ => {}
             }
             LRESULT(0)
@@ -579,6 +606,35 @@ fn load_app_icon() -> HICON {
             }
         }
         LoadIconW(None, IDI_APPLICATION).unwrap_or_default()
+    }
+}
+
+fn check_for_updates(hwnd: HWND, manual: bool) {
+    use std::os::windows::process::CommandExt;
+    let path = app_dir().join("update-next.ps1");
+    if !path.is_file() {
+        if manual { show_msg_box("Ally FrameGen Next", "The updater is not installed. Install the Next setup package first.", false); }
+        return;
+    }
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(path).args(["-CurrentVersion", env!("CARGO_PKG_VERSION"), "-AppPid"])
+        .arg(std::process::id().to_string()).arg("-WindowHandle").arg((hwnd.0 as isize).to_string())
+        .creation_flags(CREATE_NO_WINDOW);
+    if manual { cmd.arg("-Manual"); }
+    if let Err(err) = cmd.spawn() {
+        if manual { show_msg_box("Ally FrameGen Next", &format!("Unable to run updater: {err}"), true); }
+    }
+}
+
+fn finish_comparison(b: benchmark::Benchmark, split_mode:&mut bool, completed:bool, reason:&str)->i32 {
+    LATENCY_MODE.store(b.original.predictive, Ordering::Relaxed);
+    ADAPT_QUALITY.store(b.original.adaptive, Ordering::Relaxed);
+    USE_BLOCK1.store(b.original.block1, Ordering::Relaxed);
+    *split_mode=b.original.split;
+    match b.report(&app_dir().join("benchmarks"),completed,reason) {
+        Ok(path)=>{eprintln!("[Ally FrameGen] Benchmark report: {}",path.display()); if completed {5}else{7}}
+        Err(err)=>{eprintln!("[Ally FrameGen] Could not save benchmark: {err}");6}
     }
 }
 
@@ -765,6 +821,65 @@ fn create_overlay_hwnd(w: i32, h: i32) -> HWND {
     }
 }
 
+// Foreground focus is a best-effort Windows input routing hint, not an XInput block.
+// Keep the existing click-through window and restore its style on every exit.
+struct MenuFocus {
+    previous: HWND,
+    original_style: isize,
+    requested: bool,
+    attempted: bool,
+    acquired: bool,
+}
+impl MenuFocus {
+    fn new() -> Self {
+        Self { previous: HWND::default(), original_style: 0, requested: false, attempted: false, acquired: false }
+    }
+    fn begin(&mut self, hwnd: HWND, enabled: bool) {
+        if !enabled { return; }
+        unsafe {
+            let fg = GetForegroundWindow();
+            self.previous = if fg == hwnd { HWND::default() } else { fg };
+            self.original_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            self.requested = true;
+            self.attempted = false;
+            self.acquired = false;
+            // The overlay is still click-through; activation is allowed only during the menu.
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, self.original_style & !(WS_EX_NOACTIVATE.0 as isize));
+            let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+    }
+    fn activate_if_visible(&mut self, hwnd: HWND, visible: bool) {
+        if !self.requested || self.attempted || !visible { return; }
+        self.attempted = true;
+        unsafe {
+            // Windows may deny foreground activation: do not bypass that policy.
+            let _ = SetForegroundWindow(hwnd);
+            self.acquired = GetForegroundWindow() == hwnd;
+        }
+        eprintln!("[Ally FrameGen] Menu foreground acquired: {}", self.acquired);
+    }
+    fn focused(&self, hwnd: HWND) -> bool {
+        self.requested && unsafe { GetForegroundWindow() == hwnd }
+    }
+    fn lost(&self, hwnd: HWND) -> bool {
+        self.acquired && !self.focused(hwnd)
+    }
+    fn end(&mut self, hwnd: HWND) {
+        if !self.requested { return; }
+        unsafe {
+            // Never steal focus if the user switched to another window.
+            if GetForegroundWindow() == hwnd && !self.previous.0.is_null() && IsWindow(self.previous).as_bool() {
+                let _ = SetForegroundWindow(self.previous);
+            }
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, self.original_style);
+            let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+        *self = Self::new();
+    }
+}
+
 struct NpuResult {
     gen: u64,
     pair_a: u64,
@@ -781,6 +896,7 @@ struct NpuResult {
 }
 
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+const NEXT_RUN_VALUE: &str = "Ally_FG_Next";
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 fn cfg_path() -> PathBuf {
@@ -790,7 +906,7 @@ fn cfg_path() -> PathBuf {
 fn is_autostart_enabled() -> bool {
     use std::os::windows::process::CommandExt;
     std::process::Command::new("reg.exe")
-        .args(["query", RUN_KEY, "/v", "Ally_FG"])
+        .args(["query", RUN_KEY, "/v", NEXT_RUN_VALUE])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map(|o| o.status.success())
@@ -804,16 +920,12 @@ fn set_autostart(enable: bool) -> bool {
         // GUI subsystem binary runs without a console window, so launch directly (no VBS needed!)
         let val = format!("\"{}\" --start-hidden", exe.to_string_lossy());
         let _ = std::process::Command::new("reg.exe")
-            .args(["add", RUN_KEY, "/v", "Ally_FG", "/t", "REG_SZ", "/d", &val, "/f"])
+            .args(["add", RUN_KEY, "/v", NEXT_RUN_VALUE, "/t", "REG_SZ", "/d", &val, "/f"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
     } else {
         let _ = std::process::Command::new("reg.exe")
-            .args(["delete", RUN_KEY, "/v", "Ally_FG", "/f"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-        let _ = std::process::Command::new("reg.exe")
-            .args(["delete", RUN_KEY, "/v", "NPU_FG", "/f"])
+            .args(["delete", RUN_KEY, "/v", NEXT_RUN_VALUE, "/f"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
         let _ = std::fs::remove_file(app_dir().join("run_autostart.vbs"));
@@ -1004,6 +1116,8 @@ fn main() {
     let mut autostart_on: bool = is_autostart_enabled();
     AUTOSTART_STATE.store(autostart_on, Ordering::Relaxed);
     let mut start_hidden: bool = false;
+    let mut focus_menu_enabled = true;
+    let mut auto_update_check = true;
     let mut stats_out = String::new();
     let mut ready_file = String::new();
     let mut pipeline_mode: u8 = 2; // 0=baseline, 1=exp_a (async NPU recv), 2=exp_ab (early staging + async NPU recv)
@@ -1011,6 +1125,10 @@ fn main() {
     let mut mode_override: Option<i32> = None;
 
     let mut use_b1_init: bool = false;
+    if let Ok(cfg) = std::fs::read_to_string(app_dir().join("next.cfg")) {
+        LATENCY_MODE.store(cfg.lines().any(|l| l == "prediction=1"), Ordering::Relaxed);
+        ADAPT_QUALITY.store(cfg.lines().any(|l| l == "adaptive_quality=1"), Ordering::Relaxed);
+    }
     load_cfg(&mut mode_idx, &mut show_graph, &mut show_fps, &mut use_b1_init);
     USE_BLOCK1.store(use_b1_init, Ordering::Relaxed);
 
@@ -1020,7 +1138,7 @@ fn main() {
             "--duration" if i + 1 < args.len() => { duration_s = args[i + 1].parse().unwrap_or(0.0); i += 1; }
             "--mult" if i + 1 < args.len() => {
                 let m = args[i + 1].parse::<i32>().unwrap_or(2);
-                mode_idx = if m == 3 { 1 } else { 0 };
+                if let Some(idx) = policy::mode_from_multiplier(m) { mode_idx = idx; mode_override = Some(idx); }
                 i += 1;
             }
             "--pipeline" if i + 1 < args.len() => {
@@ -1041,7 +1159,11 @@ fn main() {
                 mode_override = Some(m);
                 i += 1;
             }
+            "--low-latency" => { LATENCY_MODE.store(true, Ordering::Relaxed); }
+            "--adaptive-quality" => { ADAPT_QUALITY.store(true, Ordering::Relaxed); }
             "--start-hidden" => { start_hidden = true; }
+            "--no-menu-focus" => { focus_menu_enabled = false; }
+            "--no-update-check" => { auto_update_check = false; }
             "--no-badge" | "--no-fps" => { show_fps = 0; }
             "--stats" if i + 1 < args.len() => { stats_out = args[i + 1].clone(); i += 1; }
             "--ready" if i + 1 < args.len() => { ready_file = args[i + 1].clone(); i += 1; }
@@ -1300,6 +1422,23 @@ fn main() {
         }
     };
 
+    let srv_font = unsafe {
+        let bytes = include_bytes!("../assets/ui-font.r8");
+        assert_eq!(bytes.len(), 384 * 192);
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: 384, Height: 192, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_R8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_IMMUTABLE, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            CPUAccessFlags: 0, MiscFlags: 0,
+        };
+        let init = D3D11_SUBRESOURCE_DATA { pSysMem: bytes.as_ptr() as *const c_void, SysMemPitch: 384, SysMemSlicePitch: 384*192 };
+        let mut tex = None;
+        device.CreateTexture2D(&desc, Some(&init), Some(&mut tex)).expect("UI font texture");
+        let mut srv = None;
+        device.CreateShaderResourceView(&tex.unwrap(), None, Some(&mut srv)).expect("UI font SRV");
+        srv.unwrap()
+    };
+
     // 4-slot indexed GPU ring + 2-slot staging ring with exact (gen, frame_id, timestamp) contract!
     let mut t_ring: [ID3D11Texture2D; 4] = std::array::from_fn(|_| {
         make_tex(width, height, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE.0 as u32, D3D11_USAGE_DEFAULT, 0)
@@ -1439,6 +1578,7 @@ fn main() {
     let mut last_present = t_start;
     let mut next_adaptive_tick = t_start;
     let mut ema_dt_s: f64 = 1.0 / 45.0;
+    let mut predictive_limited = false;
     let mut real_frames: u64 = 0;
     let mut out_frames: u64 = 0;
     let mut fps_win_t = t_start;
@@ -1446,7 +1586,20 @@ fn main() {
     let mut fps_win_out: u64 = 0;
     let mut disp_real_fps: i32 = 0;
     let mut disp_out_fps: i32 = 0;
+    let mut fps_win_gen: u64 = 0;
+    let mut fps_win_pred: u64 = 0;
+    let mut pred_window: [u64;7] = [0;7];
+    let mut pred_total: [u64;7] = [0;7];
+    let mut disp_gen_fps: i32 = 0;
+    let mut disp_pred_fps: i32 = 0;
+    let mut disp_pred_percent: i32 = 0;
+    let mut disp_pred_reason: i32 = 1;
     let mut npu_ms_sum: f64 = 0.0;
+    let mut npu_samples = std::collections::VecDeque::<f64>::with_capacity(4096);
+    let mut source_age_total: f64 = 0.0;
+    let mut source_age_count: u64 = 0;
+    let mut generated_submitted: u64 = 0;
+    let mut present_errors: u64 = 0;
     let mut gpu_ms_sum: f64 = 0.0;
     let mut npu_runs: u64 = 0;
     let mut in_flight: bool = false;
@@ -1460,17 +1613,26 @@ fn main() {
     }
     let mut split_mode: bool = false;
     let mut menu_open: bool = false;
+    let mut menu_was_open = false;
+    let mut menu_focus = MenuFocus::new();
+    let mut menu_armed = false;
+    let mut menu_close_pending = false;
     let mut menu_sel: i32 = 0;
     let mut graph_ring: [f32; 64] = [11.1; 64];
     let mut last_toggle_t = t_start - Duration::from_secs(1);
     let mut last_nav_t = t_start - Duration::from_secs(1);
     let mut prev_pad_combo: bool = false;
     let mut prev_menu_combo: bool = false;
+    let mut prev_bench_combo: bool = false;
+    let mut comparison: Option<benchmark::Benchmark> = None;
+    let mut bench_notice = 0;
+    let mut bench_notice_until = t_start;
     let mut warmup_frames: u32 = 0;
     let mut rumble_until: Option<Instant> = None;
     let mut profiles = load_profiles();
     let mut current_game_exe: Option<String> = None;
     let mut last_profile_poll = t_start - Duration::from_secs(2);
+    let mut next_update_check = Instant::now() + Duration::from_secs(3);
 
     let persist_settings = |profiles: &mut BTreeMap<String, ProfileCfg>,
                             current_game_exe: &Option<String>,
@@ -1553,8 +1715,14 @@ fn main() {
             break;
         }
 
+        // Run update networking outside the frame pipeline, never during timed benchmarks.
+        if auto_update_check && duration_s <= 0.0 && !active && !menu_open && Instant::now() >= next_update_check {
+            next_update_check = Instant::now() + Duration::from_secs(6 * 60 * 60);
+            check_for_updates(hwnd, false);
+        }
+
         // Per-Game Auto-Profiles: poll foreground window .exe once per second (<0.02ms)
-        if last_profile_poll.elapsed() >= Duration::from_secs(1) {
+        if comparison.is_none() && !menu_open && last_profile_poll.elapsed() >= Duration::from_secs(1) {
             last_profile_poll = Instant::now();
             if let Some(exe) = get_foreground_game_exe() {
                 if current_game_exe.as_deref() != Some(exe.as_str()) {
@@ -1596,6 +1764,11 @@ fn main() {
             }
         }
 
+        // If the user Alt-Tabs or another app takes focus after we obtained it,
+        // close the menu without taking focus back.
+        if menu_open && menu_focus.lost(hwnd) {
+            menu_open = false;
+        }
         // Native XInput gamepad controls:
         //   View + Menu(Start) = toggle In-Game Menu!
         //   View + R3          = quick toggle FG ON/OFF
@@ -1614,10 +1787,12 @@ fn main() {
                 let right = (btns & XINPUT_GAMEPAD_DPAD_RIGHT.0) != 0;
                 let btn_a = (btns & XINPUT_GAMEPAD_A.0) != 0;
                 let btn_b = (btns & XINPUT_GAMEPAD_B.0) != 0;
+                let btn_x = (btns & XINPUT_GAMEPAD_X.0) != 0;
 
                 if back && start {
                     if !prev_menu_combo {
-                        PENDING_ACTION.store(6, Ordering::Relaxed);
+                        if menu_open { menu_close_pending = true; }
+                        else if !menu_was_open { PENDING_ACTION.store(6, Ordering::Relaxed); }
                         prev_menu_combo = true;
                     }
                 } else {
@@ -1625,7 +1800,7 @@ fn main() {
                 }
 
                 if back && r3 {
-                    if !prev_pad_combo {
+                    if !prev_pad_combo && !menu_open && !menu_was_open {
                         PENDING_ACTION.store(1, Ordering::Relaxed);
                         prev_pad_combo = true;
                     }
@@ -1633,17 +1808,35 @@ fn main() {
                     prev_pad_combo = false;
                 }
 
+                if back && btn_x {
+                    if !prev_bench_combo && !menu_open && !menu_was_open && !start && !r3 {
+                        PENDING_ACTION.store(9, Ordering::Relaxed);
+                    }
+                    prev_bench_combo=true;
+                } else { prev_bench_combo=false; }
+
                 if menu_open {
-                    if last_nav_t.elapsed() > Duration::from_millis(180) {
+                    // Require a neutral opening chord, and wait for release before
+                    // restoring focus so the menu's closing press does not fall through.
+                    if btns == 0 { menu_armed = true; }
+                    if menu_close_pending {
+                        if btns == 0 { menu_open = false; }
+                    } else if menu_armed && btn_b {
+                        menu_close_pending = true;
+                    } else if menu_armed && last_nav_t.elapsed() > Duration::from_millis(180) {
                         if up {
-                            menu_sel = (menu_sel + 5) % 6;
+                            menu_sel = policy::menu_move(menu_sel,0,-1);
                             last_nav_t = Instant::now();
                             pulse_rumble(&mut rumble_until, 12000);
                         } else if down {
-                            menu_sel = (menu_sel + 1) % 6;
+                            menu_sel = policy::menu_move(menu_sel,0,1);
                             last_nav_t = Instant::now();
                             pulse_rumble(&mut rumble_until, 12000);
-                        } else if left || right || btn_a {
+                        } else if left || right {
+                            menu_sel = policy::menu_move(menu_sel,if left {-1} else {1},0);
+                            last_nav_t = Instant::now();
+                            pulse_rumble(&mut rumble_until, 12000);
+                        } else if btn_a || btn_x {
                             last_nav_t = Instant::now();
                             pulse_rumble(&mut rumble_until, 22000);
                             match menu_sel {
@@ -1651,7 +1844,7 @@ fn main() {
                                     // Menu order: 2X(0) -> 3X(1) -> 4X(5) -> A60(6) -> A72(2) -> A90(3) -> A120(4)
                                     const ORDER: [i32; 7] = [0, 1, 5, 6, 2, 3, 4];
                                     let pos = ORDER.iter().position(|&m| m == mode_idx).unwrap_or(0);
-                                    mode_idx = ORDER[if left { (pos + 6) % 7 } else { (pos + 1) % 7 }];
+                                    mode_idx = ORDER[if btn_x { (pos + 6) % 7 } else { (pos + 1) % 7 }];
                                 }
                                 1 => { split_mode = !split_mode; }
                                 2 => { show_graph = !show_graph; }
@@ -1661,8 +1854,24 @@ fn main() {
                                     AUTOSTART_STATE.store(autostart_on, Ordering::Relaxed);
                                 }
                                 5 => { PENDING_ACTION.store(1, Ordering::Relaxed); }
+                                6 => { LATENCY_MODE.fetch_xor(true, Ordering::Relaxed); }
+                                7 => {
+                                    if has_b1_model {
+                                        if ADAPT_QUALITY.load(Ordering::Relaxed) {
+                                            ADAPT_QUALITY.store(false, Ordering::Relaxed);
+                                            USE_BLOCK1.store(false, Ordering::Relaxed);
+                                        } else if USE_BLOCK1.load(Ordering::Relaxed) {
+                                            ADAPT_QUALITY.store(true, Ordering::Relaxed);
+                                        } else {
+                                            USE_BLOCK1.store(true, Ordering::Relaxed);
+                                        }
+                                    }
+                                }
                                 _ => {}
                             }
+                            let _ = std::fs::write(app_dir().join("next.cfg"), format!(
+                                "prediction={}\nadaptive_quality={}\n",
+                                LATENCY_MODE.load(Ordering::Relaxed) as u8, ADAPT_QUALITY.load(Ordering::Relaxed) as u8));
                             persist_settings(
                                 &mut profiles,
                                 &current_game_exe,
@@ -1671,25 +1880,54 @@ fn main() {
                                 show_fps,
                                 USE_BLOCK1.load(Ordering::Relaxed),
                             );
-                        } else if btn_b {
-                            menu_open = false;
-                            last_nav_t = Instant::now();
-                            if !active {
-                                window_shown = false;
-                                let _ = ShowWindow(hwnd, SW_HIDE);
-                            }
                         }
                     }
-                } else {
+                } else if !menu_was_open {
                     if back && up && mode_idx != 1 { PENDING_ACTION.store(3, Ordering::Relaxed); }
                     if back && down && mode_idx != 0 { PENDING_ACTION.store(2, Ordering::Relaxed); }
                 }
+            } else if menu_close_pending {
+                // The controller was disconnected while closing; don't strand focus.
+                menu_open = false;
             }
         }
 
         // Dispatch pending hotkey / gamepad action
         let act = PENDING_ACTION.swap(0, Ordering::Relaxed);
+        // Abort before other input changes a setting; user changes take priority.
+        if (matches!(act,1|2|3|4|5|6|8|10) || !active || menu_open) && comparison.is_some() {
+            bench_notice=finish_comparison(comparison.take().unwrap(),&mut split_mode,false,"settings_or_focus_action");
+            bench_notice_until=Instant::now()+Duration::from_secs(5);
+            has_prev_p=false;
+        }
         match act {
+            9 => {
+                if let Some(b)=comparison.take() {
+                    bench_notice=finish_comparison(b,&mut split_mode,false,"user_canceled");
+                    bench_notice_until=Instant::now()+Duration::from_secs(5);
+                    has_prev_p=false;
+                } else if active && ramp_dir>=0 && !menu_open && duration_s<=0.0 {
+                    let original=benchmark::Settings {
+                        predictive:LATENCY_MODE.load(Ordering::Relaxed),adaptive:ADAPT_QUALITY.load(Ordering::Relaxed),
+                        block1:USE_BLOCK1.load(Ordering::Relaxed),split:split_mode,mode:mode_idx,pipeline:pipeline_mode,two_slots:use_two_slots
+                    };
+                    comparison=Some(benchmark::Benchmark::new(original,[width,height],current_game_exe.clone()));
+                    LATENCY_MODE.store(false,Ordering::Relaxed);
+                    ADAPT_QUALITY.store(false,Ordering::Relaxed);
+                    split_mode=false;
+                    has_prev_p=false;
+                    bench_notice=0;
+                    pulse_rumble(&mut rumble_until,20000);
+                } else {
+                    // A tray error message is only triggered by this intentional action.
+                    show_msg_box("Ally FrameGen Next", "Enable frame generation and close the menu first. Then press View+X to start the 60-second comparison.", false);
+                }
+            }
+            10 => {
+                let dir=app_dir().join("benchmarks");
+                let _=std::fs::create_dir_all(&dir);
+                let _=std::process::Command::new("explorer.exe").arg(dir).spawn();
+            }
             1 => {
                 if last_toggle_t.elapsed() > Duration::from_millis(300) {
                     last_toggle_t = Instant::now();
@@ -1755,6 +1993,7 @@ fn main() {
             }
             4 => { eprintln!("[Ally FrameGen] Exiting on Ctrl+Alt+Q."); should_quit = true; }
             5 => { split_mode = !split_mode; pulse_rumble(&mut rumble_until, 20000); eprintln!("[Ally FrameGen] Split={split_mode}"); }
+            8 => { check_for_updates(hwnd, true); }
             7 => {
                 autostart_on = set_autostart(!autostart_on);
                 AUTOSTART_STATE.store(autostart_on, Ordering::Relaxed);
@@ -1776,14 +2015,44 @@ fn main() {
                                 }
                             }
                         }
-                    } else if !menu_open && !active {
-                        window_shown = false;
-                        unsafe { let _ = ShowWindow(hwnd, SW_HIDE); }
                     }
                     eprintln!("[Ally FrameGen] Menu open={menu_open}");
                 }
             }
             _ => {}
+        }
+        if let Some(b)=comparison.as_mut() {
+            if b.tick() {
+                if b.phase!=benchmark::Phase::Finished {
+                    LATENCY_MODE.store(b.phase.predictive(),Ordering::Relaxed);
+                    has_prev_p=false;
+                }
+            }
+        }
+        if comparison.as_ref().map(|b|b.phase==benchmark::Phase::Finished).unwrap_or(false) {
+            bench_notice=finish_comparison(comparison.take().unwrap(),&mut split_mode,true,"completed");
+            bench_notice_until=Instant::now()+Duration::from_secs(8);
+            has_prev_p=false;
+            pulse_rumble(&mut rumble_until,20000);
+        }
+        if menu_open != menu_was_open {
+            if menu_open {
+                menu_armed = false;
+                menu_close_pending = false;
+                menu_focus.begin(hwnd, focus_menu_enabled);
+            } else {
+                menu_focus.end(hwnd);
+                menu_close_pending = false;
+                last_nav_t = Instant::now();
+                if !active {
+                    window_shown = false;
+                    unsafe { let _ = ShowWindow(hwnd, SW_HIDE); }
+                }
+            }
+            menu_was_open = menu_open;
+        }
+        if menu_open {
+            menu_focus.activate_if_visible(hwnd, window_shown);
         }
         if should_quit {
             break;
@@ -1802,6 +2071,12 @@ fn main() {
         if win_dt >= 0.5 {
             disp_real_fps = ((fps_win_real as f64) / win_dt).round() as i32;
             disp_out_fps = ((fps_win_out as f64) / win_dt).round() as i32;
+            disp_gen_fps = (fps_win_gen as f64 / win_dt).round() as i32;
+            disp_pred_fps = (fps_win_pred as f64 / win_dt).round() as i32;
+            let attempts: u64 = pred_window.iter().sum();
+            disp_pred_percent = if attempts>0 { (100*pred_window[0]/attempts) as i32 } else {0};
+            disp_pred_reason = (1..7).max_by_key(|&i| pred_window[i]).filter(|&i| pred_window[i]>0).unwrap_or(1) as i32;
+            fps_win_gen=0; fps_win_pred=0; pred_window=[0;7];
             fps_win_t = Instant::now();
             fps_win_real = 0;
             fps_win_out = 0;
@@ -1943,6 +2218,7 @@ fn main() {
             last_cap = now;
             real_frames += 1;
             fps_win_real += 1;
+            if let Some(b)=comparison.as_mut(){b.capture();}
 
             ring_id[acquired_slot] = real_frames;
             ring_gen[acquired_slot] = capture_gen;
@@ -2036,6 +2312,8 @@ fn main() {
                     } else if let (Some(sa), Some(sb)) = (find_slot(res.gen, res.pair_a), find_slot(res.gen, res.pair_b)) {
                         if res.pair_b >= active_id_b {
                             npu_ms_sum += res.npu_ms;
+                            if npu_samples.len() == 4096 { npu_samples.pop_front(); }
+                            npu_samples.push_back(res.npu_ms);
                             npu_runs += 1;
                             npu_win_sum += res.npu_ms;
                             npu_win_cnt += 1;
@@ -2104,7 +2382,9 @@ fn main() {
                                 scene_cut: res.scene_cut,
                             };
                             active_id_b = res.pair_b;
-                            let pipe_s = (qpc_now_s() - ring_qpc_s[sb]).clamp(0.005, 0.100);
+                            let raw_pipe_s = qpc_now_s() - ring_qpc_s[sb];
+                            if let Some(b)=comparison.as_mut(){b.motion(res.npu_ms,raw_pipe_s*1000.0);}
+                            let pipe_s = raw_pipe_s.clamp(0.005, 0.100);
                             ema_pipe_s = ema_pipe_s * 0.85 + pipe_s * 0.15;
                             let target_d = (ema_dt_s + ema_pipe_s + 0.002).clamp(0.015, 0.160);
                             lag_d_s = if has_uploaded_flow { lag_d_s * 0.95 + target_d * 0.05 } else { target_d };
@@ -2202,6 +2482,16 @@ fn main() {
                     _ => 120.0,
                 }
             };
+            let target_fps = if active && !static_throttle && matches!(mode_idx, 2 | 3 | 4 | 6)
+                && ema_pipe_s > ema_dt_s * 0.8 {
+                target_fps.min((base_fps * 1.5).max(base_fps))
+            } else { target_fps };
+            let prediction_active = LATENCY_MODE.load(Ordering::Relaxed) && active && ramp_dir >= 0;
+            predictive_limited = prediction_active && policy::predictive_load_limited(predictive_limited, ema_pipe_s, ema_dt_s);
+            // The selected multiplier remains a ceiling, not a promise of useful new frames.
+            let target_fps = if predictive_limited && !static_throttle {
+                target_fps.min((base_fps * 2.0).clamp(24.0,120.0))
+            } else { target_fps };
             let target_dt = Duration::from_secs_f64(1.0 / target_fps);
             let now = Instant::now();
             if now >= next_adaptive_tick {
@@ -2296,7 +2586,26 @@ fn main() {
 
                 let use_ex_bridge = ramp_dir != 0 && best_latest.map(|fi| s_now > flow_slots[fi].qpc_b).unwrap_or(false);
 
-                let (disp_sa, disp_sb, disp_fslot, alpha, mode, p_now) = if use_ex_bridge {
+                let predictive = LATENCY_MODE.load(Ordering::Relaxed) && active && ramp_dir >= 0;
+                let mut pred_status: usize = policy::PredictionReject::NoPair as usize;
+                let (disp_sa, disp_sb, disp_fslot, alpha, mode, p_now) = if predictive {
+                    if let Some(fi) = best_latest {
+                        let fs = flow_slots[fi];
+                        match policy::prediction_fraction(now_s, fs.qpc_a, fs.qpc_b, fallback_qpc, fs.scene_cut, is_idle_static) {
+                            Ok(beta) => {
+                                pred_status=0;
+                                last_disp_flow_slot = fi;
+                                (fs.slot_a, fs.slot_b, fi, beta, 3, fs.qpc_b)
+                            }
+                            Err(reason) => {
+                                pred_status=reason as usize;
+                                (fallback_slot, fallback_slot, fi, 1.0, 1, fallback_qpc)
+                            }
+                        }
+                    } else {
+                        (fallback_slot, fallback_slot, 0, 1.0, 1, fallback_qpc)
+                    }
+                } else if use_ex_bridge {
                     // Brief forward extrapolation bridge ONLY during smooth enable/disable ramp!
                     if let Some(fi) = best_latest {
                         last_disp_flow_slot = fi;
@@ -2309,7 +2618,8 @@ fn main() {
                         let elapsed = (s_now - base_qpc).max(0.0);
                         let beta = (elapsed / ema_dt_s.max(0.008)).clamp(0.0, 0.90) as f32;
                         let prev_sa = if fs.slot_a != base_slot { fs.slot_a } else { fs.slot_b };
-                        if !active || is_idle_static || fs.scene_cut || beta <= 0.04 {
+                        if !active || is_idle_static || fs.scene_cut || beta <= 0.04
+                            || (base_qpc-fs.qpc_b).abs() > 0.0005 {
                             (prev_sa, base_slot, fi, 1.0, 1, base_qpc)
                         } else {
                             (prev_sa, base_slot, fi, beta, 3, base_qpc + elapsed)
@@ -2356,14 +2666,25 @@ fn main() {
                     (fallback_slot, fallback_slot, 0, 1.0, 1, fallback_qpc)
                 };
 
+                if ADAPT_QUALITY.load(Ordering::Relaxed) {
+                    // Base this decision on the measured completed pipeline, not advertised NPU TOPS.
+                    let use_b1 = policy::adaptive_refinement(USE_BLOCK1.load(Ordering::Relaxed), has_b1_model, ema_pipe_s, ema_dt_s);
+                    USE_BLOCK1.store(use_b1, Ordering::Relaxed);
+                }
                 let cur_flags = (if USE_BLOCK1.load(Ordering::Relaxed) { 1 } else { 0 })
                     | (if active { 2 } else { 0 })
                     | (if show_graph { 8 } else { 0 })
-                    | (if autostart_on { 16 } else { 0 });
+                    | (if autostart_on { 16 } else { 0 })
+                    | (if LATENCY_MODE.load(Ordering::Relaxed) { 32 } else { 0 })
+                    | (if ADAPT_QUALITY.load(Ordering::Relaxed) { 64 } else { 0 })
+                    | (if has_b1_model { 128 } else { 0 })
+                    | (if menu_open && menu_focus.focused(hwnd) { 256 } else { 0 });
 
                 if active {
                     let true_age_ms = ((now_s - p_now) * 1000.0).max(0.0);
                     scene_age_sum += true_age_ms;
+                    source_age_total += true_age_ms;
+                    source_age_count += 1;
                     scene_age_cnt += 1;
                     if has_prev_p {
                         let dp = p_now - prev_p_s;
@@ -2376,7 +2697,7 @@ fn main() {
                             mot_repeats += 1;
                         }
                     }
-                    if use_ex_bridge {
+                    if use_ex_bridge || predictive {
                         // Do not poison steady-state interpolation monotonic guard with extrapolated future P
                         has_prev_p = false;
                     } else if chosen.is_some() {
@@ -2399,6 +2720,7 @@ fn main() {
                         Some(srv_ring[disp_sa].clone()), Some(srv_ring[disp_sb].clone()),
                         Some(srv_flow_ref[disp_fslot].clone()), Some(srv_mask_ref[disp_fslot].clone()),
                         Some(srv_d_ring[disp_sa].clone()), Some(srv_d_ring[disp_sb].clone()),
+                        Some(srv_font.clone()),
                     ]));
                     let mut m_cb = D3D11_MAPPED_SUBRESOURCE::default();
                     ctx.Map(&cb, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut m_cb)).unwrap();
@@ -2414,11 +2736,35 @@ fn main() {
                         menu_open: if menu_open { 1 } else { 0 },
                         menu_sel,
                         flags: cur_flags,
+                        gen_fps: disp_gen_fps,
+                        pred_fps: disp_pred_fps,
+                        pred_reason: disp_pred_reason,
+                        pred_percent: disp_pred_percent,
+                        bench_phase: comparison.as_ref().map(|b|b.phase as i32).unwrap_or_else(||if Instant::now()<bench_notice_until {bench_notice}else{0}),
+                        bench_seconds: comparison.as_ref().map(|b|b.remaining()).unwrap_or(0),
+                        bench_pad0: 0,
+                        bench_pad1: 0,
                         graph: graph_ring,
                     };
                     ctx.Unmap(&cb, 0);
                     ctx.Draw(3, 0);
-                    let _ = swap_chain.Present(0, present_flags);
+                    if swap_chain.Present(0, present_flags).is_ok() {
+                        out_frames += 1;
+                        fps_win_out += 1;
+                        if mode == 0 || mode == 3 { generated_submitted += 1; fps_win_gen += 1; }
+                        if predictive {
+                            pred_window[pred_status] += 1;
+                            pred_total[pred_status] += 1;
+                            if pred_status == 0 { fps_win_pred += 1; }
+                        }
+                        if let Some(b)=comparison.as_mut(){
+                            let id=ring_id[if mode==2 {disp_sa}else{disp_sb}];
+                            b.present(mode,if predictive {Some(pred_status)}else{None},id,((now_s-p_now)*1000.0).max(0.0),Instant::now());
+                        }
+                    } else {
+                        present_errors += 1;
+                        if let Some(b)=comparison.as_mut(){b.present_error();}
+                    }
                     if !window_shown && (active || menu_open) {
                         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                         let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, width as i32, height as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -2426,13 +2772,8 @@ fn main() {
                     }
                 }
                 last_present = Instant::now();
-                out_frames += 1;
-                fps_win_out += 1;
 
-                next_adaptive_tick += target_dt;
-                if now.saturating_duration_since(next_adaptive_tick) > target_dt * 2 {
-                    next_adaptive_tick = now + target_dt;
-                }
+                next_adaptive_tick = now + policy::next_present_delay(target_dt, now.saturating_duration_since(next_adaptive_tick));
 
                 if lat_log_t.elapsed() >= Duration::from_secs(2) && scene_age_cnt > 0 {
                     let pname = match pipeline_mode { 0 => "BASE", 1 => "EXP_A", _ => "EXP_AB" };
@@ -2461,6 +2802,10 @@ fn main() {
                 let waiting_stage = pipeline_mode == 2 && (stage_pending[0] || stage_pending[1]) && !in_flight;
                 let cap_sleep = if waiting_stage {
                     rem.saturating_sub(Duration::from_micros(300)).min(Duration::from_millis(2))
+                } else if prediction_active {
+                    // Capture sooner than the next planned Present so the worker starts earlier.
+                    // Timer-based wait (not a busy spin); modest power tradeoff for fresher flow.
+                    rem.saturating_sub(Duration::from_micros(300)).min(Duration::from_millis(3))
                 } else if static_throttle {
                     // Keep DXGI capture & gamepad responsive (<=4ms) even while Present is throttled to 30Hz!
                     rem.saturating_sub(Duration::from_micros(300)).min(Duration::from_millis(4))
@@ -2478,17 +2823,25 @@ fn main() {
         }
     }
 
+    if let Some(b)=comparison.take(){let _=finish_comparison(b,&mut split_mode,false,"app_exit");}
+    menu_focus.end(hwnd);
     drop(tx_in);
+    drop(rx_out);
     let _ = npu_thread.join();
 
     let total_s = t_start.elapsed().as_secs_f64();
     let avg_npu = if npu_runs > 0 { npu_ms_sum / npu_runs as f64 } else { 0.0 };
     let avg_gpu = if npu_runs > 0 { gpu_ms_sum / npu_runs as f64 } else { 0.0 };
+    let mut ordered: Vec<f64> = npu_samples.into_iter().filter(|v| v.is_finite()).collect();
+    ordered.sort_by(|a,b| a.total_cmp(b));
+    let p95 = if ordered.is_empty() { 0.0 } else { ordered[((ordered.len()-1) as f64*0.95).ceil() as usize] };
+    let source_age = if source_age_count == 0 { 0.0 } else { source_age_total/source_age_count as f64 };
     let json = format!(
-        "{{\"ok\":true,\"duration_s\":{:.2},\"resolution\":[{},{}],\"real_captured_fps\":{:.1},\"output_displayed_fps\":{:.1},\"avg_npu_ms\":{:.2},\"avg_gpu_ms\":{:.2}}}",
-        total_s, width, height, real_frames as f64 / total_s, out_frames as f64 / total_s, avg_npu, avg_gpu
+        "{{\"ok\":true,\"duration_s\":{:.2},\"resolution\":[{},{}],\"real_captured_fps\":{:.1},\"output_submitted_fps\":{:.1},\"generated_submissions\":{},\"prediction_submitted\":{},\"prediction_no_pair\":{},\"prediction_stale_pair\":{},\"prediction_too_early\":{},\"prediction_too_late\":{},\"prediction_static_cut\":{},\"prediction_invalid_span\":{},\"present_errors\":{},\"avg_motion_worker_ms\":{:.2},\"p95_recent_motion_worker_ms\":{:.2},\"avg_gpu_cpu_submission_ms\":{:.2},\"avg_source_frame_age_ms\":{:.2}}}",
+        total_s, width, height, real_frames as f64/total_s, out_frames as f64/total_s, generated_submitted, pred_total[0], pred_total[1], pred_total[2], pred_total[3], pred_total[4], pred_total[5], pred_total[6], present_errors, avg_npu, p95, avg_gpu, source_age
     );
     println!("RUST_NPU_STATS: {json}");
+    let _ = std::fs::write(app_dir().join("last-session-stats.json"), &json);
     if !stats_out.is_empty() {
         let _ = std::fs::write(&stats_out, &json);
     }
@@ -2555,5 +2908,19 @@ use_b1=0
         assert!(is_vitis_ep_pkg_name("WindowsWorkload.EP.AMD.VitisAI.Framework.1.8_1.8.80.0_x64__8wekyb3d8bbwe"));
         assert!(is_vitis_ep_pkg_name("WindowsWorkload.EP.AMD.VitisAI.1.8_1.8.58.0_x64__8wekyb3d8bbwe"));
         assert!(!is_vitis_ep_pkg_name("Microsoft.WindowsStore_22401.1401.0.0_x64__8wekyb3d8bbwe"));
+    }
+}
+
+
+#[cfg(test)]
+mod overlay_shader_tests {
+    use super::*;
+    #[test]
+    fn shaders_compile_and_atlas_is_complete() {
+        assert_eq!(include_bytes!("../assets/ui-font.r8").len(), 384*192);
+        for entry in [s!("ps_copy"), s!("ps_warp"), s!("ps_refine_flow"), s!("ps_downscale")] {
+            assert!(!compile_shader(entry, s!("ps_5_0")).is_empty());
+        }
+        assert!(!compile_shader(s!("vs_main"), s!("vs_5_0")).is_empty());
     }
 }
