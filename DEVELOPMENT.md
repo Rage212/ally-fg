@@ -1,6 +1,6 @@
 # Ally FrameGen Next — development snapshot
 
-Based on sdil87/ally-fg 0.4.4, commit 6508f16a64cc3a725286e91a7c7fcf1a0887f45e. MIT upstream attribution is retained. This is an experimental development branch of Rage212/ally-fg. Experimental v0.5.1.
+Based on sdil87/ally-fg 0.4.4, commit 6508f16a64cc3a725286e91a7c7fcf1a0887f45e. MIT upstream attribution is retained. This is an experimental development branch of Rage212/ally-fg. Experimental v0.5.2.
 
 ## Implemented in this source
 - New GPU-rendered, antialiased font HUD with eight controller rows, dark card styling, explicit labels and live capture/submission counters.
@@ -43,3 +43,6 @@ References: https://gpuopen.com/manuals/fsr_sdk/techniques/frame-interpolation-a
 ## Installer package
 
 Build and smoke-test using `installer/build-installer.ps1` on Windows after compiling the release executable. Requires Inno Setup 6. The script pins the upstream runtime SHA-256 and validates the extracted model files, then builds a per-user installer and exercises silent install, upgrade and uninstall without launching the NPU application. The startup value `Ally_FG_Next` is isolated from original Ally FrameGen. No driver installation or elevation is performed.
+
+## Controller focus verification
+On the Ally, open the overlay in a borderless single-player game, ensure menu foreground status appears, tap D-pad/A, close by releasing B, verify prior focus and no repeated action. Repeat with View + Menu, keyboard, inactive FG, Alt-Tab, controller disconnect, exit and a game that reads background XInput (expected limitation). No system driver, device hiding, injection, thread attachment or anti-cheat bypass is used.

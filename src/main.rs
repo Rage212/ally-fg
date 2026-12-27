@@ -124,7 +124,7 @@ bool sample_glyph(int g, int cx, int cy) {
 
 static const int UI_LABELS[160] = {70,82,65,77,69,32,77,85,76,84,73,80,76,73,69,82,32,32,32,32,83,80,76,73,84,32,67,79,77,80,65,82,73,83,79,78,32,32,32,32,70,82,65,77,69,32,84,73,77,69,32,71,82,65,80,72,32,32,32,32,70,80,83,32,67,79,85,78,84,69,82,32,32,32,32,32,32,32,32,32,83,84,65,82,84,32,65,84,32,76,79,71,73,78,32,32,32,32,32,32,70,82,65,77,69,32,71,69,78,69,82,65,84,73,79,78,32,32,32,32,76,79,87,32,76,65,84,69,78,67,89,32,32,32,32,32,32,32,32,32,77,79,84,73,79,78,32,81,85,65,76,73,84,89,32,32,32,32,32,32};
 static const int UI_VALUES[180] = {50,88,32,32,32,32,32,32,32,32,32,32,51,88,32,32,32,32,32,32,32,32,32,32,65,55,50,32,32,32,32,32,32,32,32,32,65,57,48,32,32,32,32,32,32,32,32,32,65,49,50,48,32,32,32,32,32,32,32,32,52,88,32,32,32,32,32,32,32,32,32,32,65,54,48,32,32,32,32,32,32,32,32,32,79,70,70,32,32,32,32,32,32,32,32,32,79,78,32,32,32,32,32,32,32,32,32,32,80,82,69,68,73,67,84,32,32,32,32,32,66,65,76,65,78,67,69,68,32,32,32,32,70,65,83,84,32,32,32,32,32,32,32,32,82,69,70,73,78,69,32,32,32,32,32,32,65,68,65,80,84,73,86,69,32,32,32,32,85,78,65,86,65,73,76,65,66,76,69,32};
-static const int UI_TEXTS[240] = {65,76,76,89,32,70,82,65,77,69,71,69,78,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,78,80,85,32,77,79,84,73,79,78,32,69,78,71,73,78,69,32,32,32,32,32,32,32,32,32,32,32,32,32,67,65,80,84,85,82,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,79,85,84,80,85,84,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,86,73,69,87,32,43,32,77,69,78,85,32,32,67,76,79,83,69,32,32,32,32,32,32,32,32,32,32,32,32,68,80,65,68,32,32,78,65,86,73,71,65,84,69,32,32,32,32,65,32,32,67,72,65,78,71,69,32,32,32,69,88,80,69,82,73,77,69,78,84,65,76,32,80,82,69,68,73,67,84,73,79,78,32,32,32,32,32,32,32,83,84,65,78,68,65,82,68,32,73,78,84,69,82,80,79,76,65,84,73,79,78,32,32,32,32,32,32,32,32};
+static const int UI_TEXTS[300] = {65,76,76,89,32,70,82,65,77,69,71,69,78,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,78,80,85,32,77,79,84,73,79,78,32,69,78,71,73,78,69,32,32,32,32,32,32,32,32,32,32,32,32,32,67,65,80,84,85,82,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,79,85,84,80,85,84,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,66,32,67,76,79,83,69,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,68,80,65,68,32,78,65,86,73,71,65,84,69,32,32,32,65,32,67,72,65,78,71,69,32,32,32,32,32,32,69,88,80,69,82,73,77,69,78,84,65,76,32,80,82,69,68,73,67,84,73,79,78,32,32,32,32,32,32,32,83,84,65,78,68,65,82,68,32,73,78,84,69,82,80,79,76,65,84,73,79,78,32,32,32,32,32,32,32,32,77,69,78,85,32,70,79,67,85,83,69,68,32,45,32,78,79,84,32,69,88,67,76,85,83,73,86,69,32,32,66,65,67,75,71,82,79,85,78,68,32,73,78,80,85,84,32,80,79,83,83,73,66,76,69,32,32,32,32,32};
 
 float glyph_alpha(int code, float2 p, float scale) {
     if (code < 32 || code > 127) return 0.0;
@@ -198,7 +198,7 @@ float3 draw_menu_hud(float3 base,float2 pos) {
         col=ink(col,text_alpha(p-float2(32,y+6),0.97,0,row),textCol);
         col=ink(col,text_alpha(p-float2(366,y+6),0.91,1,row_value(row)),accent);
     }
-    col=ink(col,text_alpha(p-float2(19,507),0.85,2,6+((uFlags&32)==0?1:0)),muted);
+    col=ink(col,text_alpha(p-float2(19,507),0.85,2,((uFlags&256)!=0)?8:9),((uFlags&256)!=0)?accent:float3(1.0,0.72,0.38));
     col=ink(col,text_alpha(p-float2(19,537),0.79,2,5),textCol);
     col=ink(col,text_alpha(p-float2(356,537),0.66,2,4),muted);
     return col;
@@ -721,6 +721,65 @@ fn create_overlay_hwnd(w: i32, h: i32) -> HWND {
     }
 }
 
+// Foreground focus is a best-effort Windows input routing hint, not an XInput block.
+// Keep the existing click-through window and restore its style on every exit.
+struct MenuFocus {
+    previous: HWND,
+    original_style: isize,
+    requested: bool,
+    attempted: bool,
+    acquired: bool,
+}
+impl MenuFocus {
+    fn new() -> Self {
+        Self { previous: HWND::default(), original_style: 0, requested: false, attempted: false, acquired: false }
+    }
+    fn begin(&mut self, hwnd: HWND, enabled: bool) {
+        if !enabled { return; }
+        unsafe {
+            let fg = GetForegroundWindow();
+            self.previous = if fg == hwnd { HWND::default() } else { fg };
+            self.original_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            self.requested = true;
+            self.attempted = false;
+            self.acquired = false;
+            // The overlay is still click-through; activation is allowed only during the menu.
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, self.original_style & !(WS_EX_NOACTIVATE.0 as isize));
+            let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+    }
+    fn activate_if_visible(&mut self, hwnd: HWND, visible: bool) {
+        if !self.requested || self.attempted || !visible { return; }
+        self.attempted = true;
+        unsafe {
+            // Windows may deny foreground activation: do not bypass that policy.
+            let _ = SetForegroundWindow(hwnd);
+            self.acquired = GetForegroundWindow() == hwnd;
+        }
+        eprintln!("[Ally FrameGen] Menu foreground acquired: {}", self.acquired);
+    }
+    fn focused(&self, hwnd: HWND) -> bool {
+        self.requested && unsafe { GetForegroundWindow() == hwnd }
+    }
+    fn lost(&self, hwnd: HWND) -> bool {
+        self.acquired && !self.focused(hwnd)
+    }
+    fn end(&mut self, hwnd: HWND) {
+        if !self.requested { return; }
+        unsafe {
+            // Never steal focus if the user switched to another window.
+            if GetForegroundWindow() == hwnd && !self.previous.0.is_null() && IsWindow(self.previous).as_bool() {
+                let _ = SetForegroundWindow(self.previous);
+            }
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, self.original_style);
+            let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+        *self = Self::new();
+    }
+}
+
 struct NpuResult {
     gen: u64,
     pair_a: u64,
@@ -957,6 +1016,7 @@ fn main() {
     let mut autostart_on: bool = is_autostart_enabled();
     AUTOSTART_STATE.store(autostart_on, Ordering::Relaxed);
     let mut start_hidden: bool = false;
+    let mut focus_menu_enabled = true;
     let mut stats_out = String::new();
     let mut ready_file = String::new();
     let mut pipeline_mode: u8 = 2; // 0=baseline, 1=exp_a (async NPU recv), 2=exp_ab (early staging + async NPU recv)
@@ -1001,6 +1061,7 @@ fn main() {
             "--low-latency" => { LATENCY_MODE.store(true, Ordering::Relaxed); }
             "--adaptive-quality" => { ADAPT_QUALITY.store(true, Ordering::Relaxed); }
             "--start-hidden" => { start_hidden = true; }
+            "--no-menu-focus" => { focus_menu_enabled = false; }
             "--no-badge" | "--no-fps" => { show_fps = 0; }
             "--stats" if i + 1 < args.len() => { stats_out = args[i + 1].clone(); i += 1; }
             "--ready" if i + 1 < args.len() => { ready_file = args[i + 1].clone(); i += 1; }
@@ -1441,6 +1502,10 @@ fn main() {
     }
     let mut split_mode: bool = false;
     let mut menu_open: bool = false;
+    let mut menu_was_open = false;
+    let mut menu_focus = MenuFocus::new();
+    let mut menu_armed = false;
+    let mut menu_close_pending = false;
     let mut menu_sel: i32 = 0;
     let mut graph_ring: [f32; 64] = [11.1; 64];
     let mut last_toggle_t = t_start - Duration::from_secs(1);
@@ -1535,7 +1600,7 @@ fn main() {
         }
 
         // Per-Game Auto-Profiles: poll foreground window .exe once per second (<0.02ms)
-        if last_profile_poll.elapsed() >= Duration::from_secs(1) {
+        if !menu_open && last_profile_poll.elapsed() >= Duration::from_secs(1) {
             last_profile_poll = Instant::now();
             if let Some(exe) = get_foreground_game_exe() {
                 if current_game_exe.as_deref() != Some(exe.as_str()) {
@@ -1577,6 +1642,11 @@ fn main() {
             }
         }
 
+        // If the user Alt-Tabs or another app takes focus after we obtained it,
+        // close the menu without taking focus back.
+        if menu_open && menu_focus.lost(hwnd) {
+            menu_open = false;
+        }
         // Native XInput gamepad controls:
         //   View + Menu(Start) = toggle In-Game Menu!
         //   View + R3          = quick toggle FG ON/OFF
@@ -1598,7 +1668,8 @@ fn main() {
 
                 if back && start {
                     if !prev_menu_combo {
-                        PENDING_ACTION.store(6, Ordering::Relaxed);
+                        if menu_open { menu_close_pending = true; }
+                        else if !menu_was_open { PENDING_ACTION.store(6, Ordering::Relaxed); }
                         prev_menu_combo = true;
                     }
                 } else {
@@ -1606,7 +1677,7 @@ fn main() {
                 }
 
                 if back && r3 {
-                    if !prev_pad_combo {
+                    if !prev_pad_combo && !menu_open && !menu_was_open {
                         PENDING_ACTION.store(1, Ordering::Relaxed);
                         prev_pad_combo = true;
                     }
@@ -1615,7 +1686,14 @@ fn main() {
                 }
 
                 if menu_open {
-                    if last_nav_t.elapsed() > Duration::from_millis(180) {
+                    // Require a neutral opening chord, and wait for release before
+                    // restoring focus so the menu's closing press does not fall through.
+                    if btns == 0 { menu_armed = true; }
+                    if menu_close_pending {
+                        if btns == 0 { menu_open = false; }
+                    } else if menu_armed && btn_b {
+                        menu_close_pending = true;
+                    } else if menu_armed && last_nav_t.elapsed() > Duration::from_millis(180) {
                         if up {
                             menu_sel = (menu_sel + policy::MENU_ROWS - 1) % policy::MENU_ROWS;
                             last_nav_t = Instant::now();
@@ -1668,19 +1746,15 @@ fn main() {
                                 show_fps,
                                 USE_BLOCK1.load(Ordering::Relaxed),
                             );
-                        } else if btn_b {
-                            menu_open = false;
-                            last_nav_t = Instant::now();
-                            if !active {
-                                window_shown = false;
-                                let _ = ShowWindow(hwnd, SW_HIDE);
-                            }
                         }
                     }
-                } else {
+                } else if !menu_was_open {
                     if back && up && mode_idx != 1 { PENDING_ACTION.store(3, Ordering::Relaxed); }
                     if back && down && mode_idx != 0 { PENDING_ACTION.store(2, Ordering::Relaxed); }
                 }
+            } else if menu_close_pending {
+                // The controller was disconnected while closing; don't strand focus.
+                menu_open = false;
             }
         }
 
@@ -1773,14 +1847,30 @@ fn main() {
                                 }
                             }
                         }
-                    } else if !menu_open && !active {
-                        window_shown = false;
-                        unsafe { let _ = ShowWindow(hwnd, SW_HIDE); }
                     }
                     eprintln!("[Ally FrameGen] Menu open={menu_open}");
                 }
             }
             _ => {}
+        }
+        if menu_open != menu_was_open {
+            if menu_open {
+                menu_armed = false;
+                menu_close_pending = false;
+                menu_focus.begin(hwnd, focus_menu_enabled);
+            } else {
+                menu_focus.end(hwnd);
+                menu_close_pending = false;
+                last_nav_t = Instant::now();
+                if !active {
+                    window_shown = false;
+                    unsafe { let _ = ShowWindow(hwnd, SW_HIDE); }
+                }
+            }
+            menu_was_open = menu_open;
+        }
+        if menu_open {
+            menu_focus.activate_if_visible(hwnd, window_shown);
         }
         if should_quit {
             break;
@@ -2383,7 +2473,8 @@ fn main() {
                     | (if autostart_on { 16 } else { 0 })
                     | (if LATENCY_MODE.load(Ordering::Relaxed) { 32 } else { 0 })
                     | (if ADAPT_QUALITY.load(Ordering::Relaxed) { 64 } else { 0 })
-                    | (if has_b1_model { 128 } else { 0 });
+                    | (if has_b1_model { 128 } else { 0 })
+                    | (if menu_open && menu_focus.focused(hwnd) { 256 } else { 0 });
 
                 if active {
                     let true_age_ms = ((now_s - p_now) * 1000.0).max(0.0);
@@ -2507,6 +2598,7 @@ fn main() {
         }
     }
 
+    menu_focus.end(hwnd);
     drop(tx_in);
     drop(rx_out);
     let _ = npu_thread.join();
