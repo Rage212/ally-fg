@@ -14,7 +14,7 @@ See [UPSTREAM_README.md](UPSTREAM_README.md) for the original documentation and 
 
 ## Windows test builds
 
-Open the **Actions** tab and choose **Windows build and tests**. Download the **ally-fg-next-installer** artifact from a successful run, extract it and run the setup EXE. It includes the checksum-verified upstream XDNA 2 runtime pack. The AMD NPU driver and Windows ML AMD execution provider must already be installed; Setup does not install drivers or alter Windows settings.
+Open the **Actions** tab and choose **Windows build and tests**. Download the **ally-fg-next-installer** artifact from a successful run, extract it and run the setup EXE. It includes the checksum-verified upstream XDNA 2 runtime pack. The upstream runtime-v1 pack includes the base motion model, not the optional block1 refinement model. Adaptive refinement remains unavailable without that matching optional model. The AMD NPU driver and Windows ML AMD execution provider must already be installed; Setup does not install drivers or alter Windows settings.
 
 Setup installs per-user in LocalAppData and creates Start menu shortcuts, with an optional desktop shortcut. Launch starts with frame generation disabled in the tray; use View + R3 to enable, View + Menu for settings. Quit the original Ally FrameGen and disable its BOOT option before switching. Both versions use the same single-instance lock, but Next now uses a separate startup entry. Uninstall via Windows Settings; user-created configuration files are kept. The installer is unsigned.
 

@@ -57,6 +57,7 @@ if ($env:GITHUB_ACTIONS -eq 'true') {
     $uninstaller = Get-ChildItem -Path $testRoot -Filter 'unins*.exe' | Select-Object -First 1
     if (-not $uninstaller) { throw 'Uninstaller missing' }
     $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    if (-not (Test-Path $runKey)) { New-Item -Path $runKey -Force | Out-Null }
     New-ItemProperty -Path $runKey -Name 'Ally_FG_Next' -Value 'ci-smoke-test' -PropertyType String -Force | Out-Null
     $p = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Uninstall exit code $($p.ExitCode)" }
