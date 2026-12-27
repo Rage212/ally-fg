@@ -1,6 +1,6 @@
 [package]
 name = "ally_fg"
-version = "0.4.4"
+version = "0.5.0"
 edition = "2021"
 description = "Real-time Game Frame Generation on AMD XDNA 2 NPU (Rust + Direct3D 11 + RIFE)"
 license = "MIT"
@@ -34,3 +34,4 @@ windows = { version = "0.58", features = [
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+

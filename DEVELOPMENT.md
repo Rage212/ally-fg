@@ -1,0 +1,41 @@
+# Ally FrameGen Next — development snapshot
+
+Based on sdil87/ally-fg 0.4.4, commit 6508f16a64cc3a725286e91a7c7fcf1a0887f45e. MIT upstream attribution is retained. This is an experimental development branch of Rage212/ally-fg. Experimental v0.5.0.
+
+## Implemented in this source
+- New GPU-rendered, antialiased font HUD with eight controller rows, dark card styling, explicit labels and live capture/submission counters.
+- Low Latency / Predict: no intentional interpolation hold in steady-state mode; uses only a recent matching pair, a half-source-frame prediction limit, existing GPU disocclusion/HUD checks, and latest-real-frame fallback. This can produce fewer synthetic frames and may jitter. Default OFF.
+- Motion quality: FAST (block0), REFINE (existing optional block1) or ADAPTIVE (switches block1 with measured pipeline headroom and hysteresis). Unavailable if the matching optional model is missing. This does not create new model resolutions.
+- Adaptive output overload guard; fixed 2x/3x/4x remain selectable.
+- Fixed --mult 4, closes blocked NPU output receiver before joining at shutdown.
+- JSON diagnostic output includes recent motion worker p95, submitted FPS, present errors, and average source age. Source age is not input-to-photon latency; CPU submission timing is not GPU execution time.
+- Windows CI and policy/shader unit tests; not executed in this Linux environment.
+
+## Build / test on Windows
+Install Rust with MSVC build tools, then run:
+```powershell
+cargo test --locked
+cargo build --release --locked
+```
+Copy the new ally_fg.exe into a **copy** of the upstream v0.4.4 runtime directory; keep the matched ONNX model and runtime DLLs from that release. Do not mix versions. Back up original files. This source package contains no proprietary/precompiled NPU model or executable. View + Menu opens the new panel; D-pad navigates, A changes, B closes. View + R3 toggles FG.
+
+Optional diagnostic run:
+```powershell
+.\target\release\ally_fg.exe --duration 60 --mult 4 --stats baseline.json
+.\target\release\ally_fg.exe --duration 60 --mult 4 --low-latency --stats predictive.json
+```
+Run from a directory where compatible runtime files sit alongside the executable (or copy the exe into the runtime folder first). Disable other frame generation. Compare identical gameplay at stable 13W/17W/25W, 900p/1080p, fixed camera movement, same render settings. Use PresentMon on the game and overlay separately and external high-speed input-to-photon measurement; overlays may submit more frames than display actually shows.
+
+## Native FSR mode — not implemented
+Existing app uses D3D11 Desktop Duplication; native FSR requires a distinct in-process D3D12 backend. No external capture in this mode. Build an authorized offline FSR SDK sample first:
+1. Capture API descriptors at ffxConfigure (HUDLessColor, callback, frame ID), ffxDispatch prepare (motionVectors, depth, scale, jitter, reset), and frame generation dispatch (presentColor, output target). Respect resource lifetimes, queue ownership and barriers.
+2. Downsample validated color/geometry buffers to a fixed shape, pack an NPU tensor and dispatch a trained flow residual network. Preserve D3D12 synchronization; no proven VitisAI zero-copy interop. Existing RIFE expects color only, so depth and motion input need model modification/training rather than silently feeding wrong tensors.
+3. Return compact flow/confidence to GPU; reconstruction and HUD composition at full output size using swapchain pacing. Native FSR 3.1 stock path is 2x; supporting 3x/4x means owning additional output surfaces and scheduling/pruning presents, not simply setting numGeneratedFrames to 3.
+4. Support resets, scene cuts, resize, HDR, multiple context lifetimes, correct UI composition and fallback to original FSR. Start only with explicitly supported single-player titles. Never use mods with protected multiplayer.
+References: https://gpuopen.com/manuals/fsr_sdk/techniques/frame-interpolation-api/ ; https://github.com/OptiScaler/OptiScaler
+
+## Remaining experiments
+- New fixed-resolution models (256x144, 512x288, 640x384): train/export and benchmark; require compatible precompiled EP contexts. No fake UI options before they work.
+- Test BF16 GridSample, Conv, Resize, DepthToSpace and assignments with VitisAI EP report (the current documented operator support is not a guarantee for every shape). Combine encode/block0, compare host copies and preallocated ORT outputs; preserve temporal feature cache. No verified direct GPU-to-NPU zero-copy.
+- Move CPU bilinear warp/refinement graph to NPU if all ops compile, measure p95 and power at same real FPS. Do not replace working backend without evidence.
+- Add reliable API-level telemetry, physical testing and WinHanced integration once backend stable.

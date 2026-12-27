@@ -1,0 +1,27 @@
+name: Windows build and tests
+on:
+  push:
+    branches: [ next ]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: Prepare experimental replacement executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item target/release/ally_fg.exe, LICENSE, THIRD_PARTY_NOTICES.md, DEVELOPMENT.md, assets/FONT-LICENSE.txt -Destination dist
+          $hash = (Get-FileHash dist/ally_fg.exe -Algorithm SHA256).Hash
+          "$hash  ally_fg.exe" | Out-File -Encoding ascii dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ally-fg-next-windows
+          path: dist/
+          if-no-files-found: error

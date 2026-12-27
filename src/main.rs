@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ort_npu;
+mod policy;
 
 use ort_npu::{NpuFlowEngine, ENC_H, ENC_W, FLOW_H, FLOW_W};
 use std::collections::BTreeMap;
@@ -52,6 +53,8 @@ const IDM_TRAY_BOOT: usize = 104;
 
 static AUTOSTART_STATE: AtomicBool = AtomicBool::new(false);
 static USE_BLOCK1: AtomicBool = AtomicBool::new(true);
+static LATENCY_MODE: AtomicBool = AtomicBool::new(false);
+static ADAPT_QUALITY: AtomicBool = AtomicBool::new(false);
 static PENDING_ACTION: AtomicU32 = AtomicU32::new(0); // 1=toggle, 2=2x, 3=3x, 4=quit, 5=split, 6=menu, 7=autostart
 
 const HLSL_SRC: &str = r#"
@@ -61,6 +64,7 @@ Texture2D<float4> tFlow : register(t2);
 Texture2D<float> tMask : register(t3);
 Texture2D td0 : register(t4);
 Texture2D td1 : register(t5);
+Texture2D<float> tFont : register(t6);
 SamplerState samp : register(s0);
 
 cbuffer Params : register(b0) {
@@ -118,91 +122,85 @@ bool sample_glyph(int g, int cx, int cy) {
     return ((GLYPHS[g] >> bit) & 1u) != 0u;
 }
 
-int menu_char(int row, int col) {
-    // 6 rows: MODE / SPLIT / GRAPH / FPS / BOOT / FG
-    if (col == 0) return (row == uMenuSel) ? 30 : 11;
-    if (col == 1) return 11;
-    int fg = (uFlags & 2);
-    int gr = (uFlags & 8);
-    int au = (uFlags & 16);
-    if (row == 0) { // MODE : 2X / 3X / 4X / A60 / A72 / A90 / A120
-        static const int L[7] = {20, 22, 14, 15, 11, 28, 11};
-        if (col < 9) return L[col - 2];
-        if (uModeIdx == 0) { if (col == 9) return 2; if (col == 10) return 27; return 11; }
-        if (uModeIdx == 1) { if (col == 9) return 3; if (col == 10) return 27; return 11; }
-        if (uModeIdx == 5) { if (col == 9) return 4; if (col == 10) return 27; return 11; }
-        if (uModeIdx == 6) { if (col == 9) return 12; if (col == 10) return 6; if (col == 11) return 0; return 11; }
-        if (uModeIdx == 2) { if (col == 9) return 12; if (col == 10) return 7; if (col == 11) return 2; return 11; }
-        if (uModeIdx == 3) { if (col == 9) return 12; if (col == 10) return 9; if (col == 11) return 0; return 11; }
-        if (col == 9) return 12; if (col == 10) return 1; if (col == 11) return 2; if (col == 12) return 0;
-        return 11;
-    }
-    if (row == 1) { // SPLIT: OFF / ON
-        static const int L[7] = {24, 23, 19, 18, 25, 28, 11};
-        if (col < 9) return L[col - 2];
-        if (col == 9) return 22;
-        if (uSplit != 0) { return (col == 10) ? 21 : 11; }
-        return (col == 10 || col == 11) ? 16 : 11;
-    }
-    if (row == 2) { // GRAPH: ON / OFF
-        static const int L[7] = {17, 32, 12, 23, 31, 28, 11};
-        if (col < 9) return L[col - 2];
-        if (col == 9) return 22;
-        if (gr != 0) { return (col == 10) ? 21 : 11; }
-        return (col == 10 || col == 11) ? 16 : 11;
-    }
-    if (row == 3) { // FPS  : ON / OFF
-        static const int L[7] = {16, 23, 24, 11, 11, 28, 11};
-        if (col < 9) return L[col - 2];
-        if (col == 9) return 22;
-        if (uShowFps != 0) { return (col == 10) ? 21 : 11; }
-        return (col == 10 || col == 11) ? 16 : 11;
-    }
-    if (row == 4) { // BOOT : ON / OFF
-        static const int L[7] = {13, 22, 22, 25, 11, 28, 11};
-        if (col < 9) return L[col - 2];
-        if (col == 9) return 22;
-        if (au != 0) { return (col == 10) ? 21 : 11; }
-        return (col == 10 || col == 11) ? 16 : 11;
-    }
-    if (row == 5) { // FG   : ON / OFF
-        static const int L[7] = {16, 17, 11, 11, 11, 28, 11};
-        if (col < 9) return L[col - 2];
-        if (col == 9) return 22;
-        if (fg != 0) { return (col == 10) ? 21 : 11; }
-        return (col == 10 || col == 11) ? 16 : 11;
-    }
-    return 11;
+static const int UI_LABELS[160] = {70,82,65,77,69,32,77,85,76,84,73,80,76,73,69,82,32,32,32,32,83,80,76,73,84,32,67,79,77,80,65,82,73,83,79,78,32,32,32,32,70,82,65,77,69,32,84,73,77,69,32,71,82,65,80,72,32,32,32,32,70,80,83,32,67,79,85,78,84,69,82,32,32,32,32,32,32,32,32,32,83,84,65,82,84,32,65,84,32,76,79,71,73,78,32,32,32,32,32,32,70,82,65,77,69,32,71,69,78,69,82,65,84,73,79,78,32,32,32,32,76,79,87,32,76,65,84,69,78,67,89,32,32,32,32,32,32,32,32,32,77,79,84,73,79,78,32,81,85,65,76,73,84,89,32,32,32,32,32,32};
+static const int UI_VALUES[180] = {50,88,32,32,32,32,32,32,32,32,32,32,51,88,32,32,32,32,32,32,32,32,32,32,65,55,50,32,32,32,32,32,32,32,32,32,65,57,48,32,32,32,32,32,32,32,32,32,65,49,50,48,32,32,32,32,32,32,32,32,52,88,32,32,32,32,32,32,32,32,32,32,65,54,48,32,32,32,32,32,32,32,32,32,79,70,70,32,32,32,32,32,32,32,32,32,79,78,32,32,32,32,32,32,32,32,32,32,80,82,69,68,73,67,84,32,32,32,32,32,66,65,76,65,78,67,69,68,32,32,32,32,70,65,83,84,32,32,32,32,32,32,32,32,82,69,70,73,78,69,32,32,32,32,32,32,65,68,65,80,84,73,86,69,32,32,32,32,85,78,65,86,65,73,76,65,66,76,69,32};
+static const int UI_TEXTS[240] = {65,76,76,89,32,70,82,65,77,69,71,69,78,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,78,80,85,32,77,79,84,73,79,78,32,69,78,71,73,78,69,32,32,32,32,32,32,32,32,32,32,32,32,32,67,65,80,84,85,82,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,79,85,84,80,85,84,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,86,73,69,87,32,43,32,77,69,78,85,32,32,67,76,79,83,69,32,32,32,32,32,32,32,32,32,32,32,32,68,80,65,68,32,32,78,65,86,73,71,65,84,69,32,32,32,32,65,32,32,67,72,65,78,71,69,32,32,32,69,88,80,69,82,73,77,69,78,84,65,76,32,80,82,69,68,73,67,84,73,79,78,32,32,32,32,32,32,32,83,84,65,78,68,65,82,68,32,73,78,84,69,82,80,79,76,65,84,73,79,78,32,32,32,32,32,32,32,32};
+
+float glyph_alpha(int code, float2 p, float scale) {
+    if (code < 32 || code > 127) return 0.0;
+    float2 q=p/scale;
+    if (any(q<0.0) || q.x>=24.0 || q.y>=32.0) return 0.0;
+    int k=code-32;
+    return tFont.SampleLevel(samp,(float2((k%16)*24,(k/16)*32)+q+0.5)/float2(384,192),0);
 }
-
-float3 draw_menu_hud(float3 base, float2 pos) {
-    int mx = int(pos.x) - 14;
-    int my = int(pos.y) - 52;
-    if (mx < 0 || my < 0 || mx >= 196 || my >= 167) return base;
-
-    bool border = (mx == 0 || my == 0 || mx == 195 || my == 166);
-    float3 bg = border ? float3(0.28, 0.72, 0.95) : float3(0.03, 0.04, 0.07);
-    float3 col = lerp(base, bg, border ? 0.90 : 0.80);
-
-    int ry = my - 10;
-    if (ry < 0 || ry >= 150) return col;
-    int row = ry / 25;
-    int ly = ry - row * 25;
-    if (row == uMenuSel) {
-        col = lerp(col, float3(0.10, 0.36, 0.52), 0.55);
+float text_alpha(float2 p, float scale, int group, int row) {
+    float advance=15.0*scale;
+    if (p.x<0 || p.y<0 || p.y>=32*scale) return 0;
+    int col=(int)(p.x/advance);
+    int code=32;
+    if (group==0 && col<20) code=UI_LABELS[row*20+col];
+    else if(group==1 && col<12) code=UI_VALUES[row*12+col];
+    else if(group==2 && col<30) code=UI_TEXTS[row*30+col];
+    return glyph_alpha(code,float2(p.x-col*advance+4.0*scale,p.y),scale);
+}
+float number_alpha(float2 p, int n, float scale) {
+    float advance=17*scale;
+    if(p.x<0||p.y<0||p.y>=32*scale) return 0;
+    int c=(int)(p.x/advance);
+    if(c>2) return 0;
+    n=clamp(n,0,999);
+    int code=c==0?(n>=100?48+n/100:32):c==1?(n>=10?48+(n/10)%10:32):48+n%10;
+    return glyph_alpha(code,float2(p.x-c*advance+3*scale,p.y),scale);
+}
+float rr(float2 p,float2 origin,float2 size,float radius){
+    float2 d=abs(p-origin-size*0.5)-(size*0.5-radius);
+    return 1.0-smoothstep(-0.5,0.5,length(max(d,0.0))+min(max(d.x,d.y),0.0)-radius);
+}
+float3 ink(float3 base,float alpha,float3 color){return lerp(base,color,saturate(alpha));}
+int row_value(int row){
+    if(row==0)return clamp(uModeIdx,0,6);
+    if(row==1)return uSplit!=0?8:7;
+    if(row==2)return (uFlags&8)!=0?8:7;
+    if(row==3)return uShowFps!=0?8:7;
+    if(row==4)return (uFlags&16)!=0?8:7;
+    if(row==5)return (uFlags&2)!=0?8:7;
+    if(row==6)return (uFlags&32)!=0?9:10;
+    if((uFlags&128)==0)return 14;
+    if((uFlags&64)!=0)return 13;
+    return (uFlags&1)!=0?12:11;
+}
+float3 draw_menu_hud(float3 base,float2 pos) {
+    float scale=clamp(uRes.y/1080.0,0.6,1.15);
+    float2 p=(pos-float2(16,52))/scale;
+    if(any(p < -5.0)||p.x>552||p.y>572)return base;
+    float3 dark=float3(0.035,0.048,0.075);
+    float3 card=float3(0.065,0.086,0.125);
+    float3 accent=float3(0.23,0.86,0.72);
+    float3 textCol=float3(0.91,0.94,0.98);
+    float3 muted=float3(0.48,0.58,0.69);
+    float3 col=ink(base,rr(p,float2(0,0),float2(548,568),18)*0.98,dark);
+    col=ink(col,rr(p,float2(18,17),float2(5,47),2),accent);
+    col=ink(col,text_alpha(p-float2(31,13),1.30,2,0),textCol);
+    col=ink(col,text_alpha(p-float2(32,44),0.85,2,1),muted);
+    col=ink(col,rr(p,float2(18,82),float2(250,70),11),card);
+    col=ink(col,rr(p,float2(280,82),float2(250,70),11),card);
+    col=ink(col,text_alpha(p-float2(31,87),0.79,2,2),muted);
+    col=ink(col,text_alpha(p-float2(293,87),0.79,2,3),muted);
+    col=ink(col,number_alpha(p-float2(28,105),uRealFps,1.35),textCol);
+    col=ink(col,number_alpha(p-float2(290,105),uOutFps,1.35),accent);
+    int row=int((p.y-166)/42);
+    if(p.y>=166 && p.y<502 && row>=0 && row<8){
+        float y=166+row*42;
+        float sel=row==uMenuSel?1.0:0.0;
+        col=ink(col,rr(p,float2(18,y+2),float2(512,38),9),
+          lerp(card,float3(0.10,0.23,0.25),sel));
+        if(sel>0.5) col=ink(col,rr(p,float2(20,y+9),float2(3,24),1),accent);
+        col=ink(col,text_alpha(p-float2(32,y+6),0.97,0,row),textCol);
+        col=ink(col,text_alpha(p-float2(366,y+6),0.91,1,row_value(row)),accent);
     }
-    int tx = mx - 10;
-    int ty = ly - 5;
-    if (tx < 0 || ty < 0 || ty >= 15) return col;
-    int slot = tx / 12;
-    int lx = tx - slot * 12;
-    if (slot < 0 || slot >= 14 || lx >= 9) return col;
-    int g = menu_char(row, slot);
-    if (sample_glyph(g, lx / 3, ty / 3)) {
-        float3 fg = (row == uMenuSel) ? float3(0.40, 1.0, 0.70) : float3(0.90, 0.93, 0.97);
-        if (slot >= 9) fg = (row == uMenuSel) ? float3(1.0, 0.95, 0.35) : float3(0.35, 0.85, 1.0);
-        return fg;
-    }
+    col=ink(col,text_alpha(p-float2(19,507),0.85,2,6+((uFlags&32)==0?1:0)),muted);
+    col=ink(col,text_alpha(p-float2(19,537),0.79,2,5),textCol);
+    col=ink(col,text_alpha(p-float2(356,537),0.66,2,4),muted);
     return col;
 }
 
@@ -245,54 +243,12 @@ float3 draw_frametime_graph(float3 base, float2 pos) {
 }
 
 float3 draw_fps_hud(float3 base, float2 pos) {
-    int bx = int(pos.x) - 14;
-    int by = int(pos.y) - 14;
-    if (bx < 0 || by < 0 || bx >= 126 || by >= 31) return base;
-
-    // Dark semi-transparent pill with 1px subtle border
-    bool border = (bx == 0 || by == 0 || bx == 125 || by == 30);
-    float3 bg = border ? float3(0.20, 0.24, 0.30) : float3(0.03, 0.04, 0.06);
-    float3 col = lerp(base, bg, border ? 0.85 : 0.72);
-
-    int tx = bx - 9;
-    int ty = by - 8;
-    if (tx < 0 || ty < 0 || ty >= 15) return col;
-
-    int slot = tx / 12;
-    int lx = tx - slot * 12;
-    if (slot < 0 || slot >= 9 || lx >= 9) return col;
-    int gx = lx / 3;
-    int gy = ty / 3;
-
-    int r = clamp(uRealFps, 0, 999);
-    int o = clamp(uOutFps, 0, 999);
-
-    int glyph = -1;
-    float3 fg = float3(0.95, 0.97, 1.0);
-    if (slot == 0) {
-        if (r >= 100) glyph = (r / 100) % 10;
-    } else if (slot == 1) {
-        if (r >= 10) glyph = (r / 10) % 10;
-    } else if (slot == 2) {
-        glyph = r % 10;
-    } else if (slot == 4) {
-        glyph = 10; // '/'
-        fg = float3(0.35, 0.82, 1.0);
-    } else if (slot == 6) {
-        glyph = (o >= 100) ? ((o / 100) % 10) : ((o >= 10) ? ((o / 10) % 10) : (o % 10));
-        fg = float3(0.25, 1.0, 0.45);
-    } else if (slot == 7) {
-        if (o >= 100) glyph = (o / 10) % 10;
-        else if (o >= 10) glyph = o % 10;
-        fg = float3(0.25, 1.0, 0.45);
-    } else if (slot == 8) {
-        if (o >= 100) glyph = o % 10;
-        fg = float3(0.25, 1.0, 0.45);
-    }
-
-    if (sample_glyph(glyph, gx, gy)) {
-        return fg;
-    }
+    float2 p=pos-float2(14,14);
+    if(any(p<0)||p.x>=126||p.y>=31)return base;
+    float3 col=ink(base,rr(p,float2(0,0),float2(126,31),8)*0.92,float3(0.035,0.048,0.075));
+    col=ink(col,number_alpha(p-float2(0,2),uRealFps,0.85),float3(0.91,0.94,0.98));
+    col=ink(col,glyph_alpha(47,p-float2(51,2),0.85),float3(0.48,0.58,0.69));
+    col=ink(col,number_alpha(p-float2(65,2),uOutFps,0.85),float3(0.23,0.86,0.72));
     return col;
 }
 
@@ -333,8 +289,8 @@ float4 ps_copy(VSOut i) : SV_TARGET {
     if (i.pos.x < 286.0 && i.pos.y < 275.0) {
         if (uShowFps != 0) { out_col = draw_fps_hud(out_col, i.pos.xy); }
         if ((uFlags & 8) != 0) { out_col = draw_frametime_graph(out_col, i.pos.xy); }
-        if (uMenuOpen != 0) { out_col = draw_menu_hud(out_col, i.pos.xy); }
     }
+    if (uMenuOpen != 0) { out_col = draw_menu_hud(out_col, i.pos.xy); }
     return float4(out_col, 1.0);
 }
 
@@ -492,8 +448,8 @@ float4 ps_warp(VSOut i) : SV_TARGET {
     if (i.pos.x < 286.0 && i.pos.y < 275.0) {
         if (uShowFps != 0) { out_col = draw_fps_hud(out_col, i.pos.xy); }
         if ((uFlags & 8) != 0) { out_col = draw_frametime_graph(out_col, i.pos.xy); }
-        if (uMenuOpen != 0) { out_col = draw_menu_hud(out_col, i.pos.xy); }
     }
+    if (uMenuOpen != 0) { out_col = draw_menu_hud(out_col, i.pos.xy); }
     return float4(out_col, 1.0);
 }
 "#;
@@ -1011,6 +967,10 @@ fn main() {
     let mut mode_override: Option<i32> = None;
 
     let mut use_b1_init: bool = false;
+    if let Ok(cfg) = std::fs::read_to_string(app_dir().join("next.cfg")) {
+        LATENCY_MODE.store(cfg.lines().any(|l| l == "prediction=1"), Ordering::Relaxed);
+        ADAPT_QUALITY.store(cfg.lines().any(|l| l == "adaptive_quality=1"), Ordering::Relaxed);
+    }
     load_cfg(&mut mode_idx, &mut show_graph, &mut show_fps, &mut use_b1_init);
     USE_BLOCK1.store(use_b1_init, Ordering::Relaxed);
 
@@ -1020,7 +980,7 @@ fn main() {
             "--duration" if i + 1 < args.len() => { duration_s = args[i + 1].parse().unwrap_or(0.0); i += 1; }
             "--mult" if i + 1 < args.len() => {
                 let m = args[i + 1].parse::<i32>().unwrap_or(2);
-                mode_idx = if m == 3 { 1 } else { 0 };
+                if let Some(idx) = policy::mode_from_multiplier(m) { mode_idx = idx; mode_override = Some(idx); }
                 i += 1;
             }
             "--pipeline" if i + 1 < args.len() => {
@@ -1041,6 +1001,8 @@ fn main() {
                 mode_override = Some(m);
                 i += 1;
             }
+            "--low-latency" => { LATENCY_MODE.store(true, Ordering::Relaxed); }
+            "--adaptive-quality" => { ADAPT_QUALITY.store(true, Ordering::Relaxed); }
             "--start-hidden" => { start_hidden = true; }
             "--no-badge" | "--no-fps" => { show_fps = 0; }
             "--stats" if i + 1 < args.len() => { stats_out = args[i + 1].clone(); i += 1; }
@@ -1300,6 +1262,23 @@ fn main() {
         }
     };
 
+    let srv_font = unsafe {
+        let bytes = include_bytes!("../assets/ui-font.r8");
+        assert_eq!(bytes.len(), 384 * 192);
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: 384, Height: 192, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_R8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_IMMUTABLE, BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            CPUAccessFlags: 0, MiscFlags: 0,
+        };
+        let init = D3D11_SUBRESOURCE_DATA { pSysMem: bytes.as_ptr() as *const c_void, SysMemPitch: 384, SysMemSlicePitch: 384*192 };
+        let mut tex = None;
+        device.CreateTexture2D(&desc, Some(&init), Some(&mut tex)).expect("UI font texture");
+        let mut srv = None;
+        device.CreateShaderResourceView(&tex.unwrap(), None, Some(&mut srv)).expect("UI font SRV");
+        srv.unwrap()
+    };
+
     // 4-slot indexed GPU ring + 2-slot staging ring with exact (gen, frame_id, timestamp) contract!
     let mut t_ring: [ID3D11Texture2D; 4] = std::array::from_fn(|_| {
         make_tex(width, height, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE.0 as u32, D3D11_USAGE_DEFAULT, 0)
@@ -1447,6 +1426,11 @@ fn main() {
     let mut disp_real_fps: i32 = 0;
     let mut disp_out_fps: i32 = 0;
     let mut npu_ms_sum: f64 = 0.0;
+    let mut npu_samples = std::collections::VecDeque::<f64>::with_capacity(4096);
+    let mut source_age_total: f64 = 0.0;
+    let mut source_age_count: u64 = 0;
+    let mut generated_submitted: u64 = 0;
+    let mut present_errors: u64 = 0;
     let mut gpu_ms_sum: f64 = 0.0;
     let mut npu_runs: u64 = 0;
     let mut in_flight: bool = false;
@@ -1636,11 +1620,11 @@ fn main() {
                 if menu_open {
                     if last_nav_t.elapsed() > Duration::from_millis(180) {
                         if up {
-                            menu_sel = (menu_sel + 5) % 6;
+                            menu_sel = (menu_sel + policy::MENU_ROWS - 1) % policy::MENU_ROWS;
                             last_nav_t = Instant::now();
                             pulse_rumble(&mut rumble_until, 12000);
                         } else if down {
-                            menu_sel = (menu_sel + 1) % 6;
+                            menu_sel = (menu_sel + 1) % policy::MENU_ROWS;
                             last_nav_t = Instant::now();
                             pulse_rumble(&mut rumble_until, 12000);
                         } else if left || right || btn_a {
@@ -1661,8 +1645,24 @@ fn main() {
                                     AUTOSTART_STATE.store(autostart_on, Ordering::Relaxed);
                                 }
                                 5 => { PENDING_ACTION.store(1, Ordering::Relaxed); }
+                                6 => { LATENCY_MODE.fetch_xor(true, Ordering::Relaxed); }
+                                7 => {
+                                    if has_b1_model {
+                                        if ADAPT_QUALITY.load(Ordering::Relaxed) {
+                                            ADAPT_QUALITY.store(false, Ordering::Relaxed);
+                                            USE_BLOCK1.store(false, Ordering::Relaxed);
+                                        } else if USE_BLOCK1.load(Ordering::Relaxed) {
+                                            ADAPT_QUALITY.store(true, Ordering::Relaxed);
+                                        } else {
+                                            USE_BLOCK1.store(true, Ordering::Relaxed);
+                                        }
+                                    }
+                                }
                                 _ => {}
                             }
+                            let _ = std::fs::write(app_dir().join("next.cfg"), format!(
+                                "prediction={}\nadaptive_quality={}\n",
+                                LATENCY_MODE.load(Ordering::Relaxed) as u8, ADAPT_QUALITY.load(Ordering::Relaxed) as u8));
                             persist_settings(
                                 &mut profiles,
                                 &current_game_exe,
@@ -2036,6 +2036,8 @@ fn main() {
                     } else if let (Some(sa), Some(sb)) = (find_slot(res.gen, res.pair_a), find_slot(res.gen, res.pair_b)) {
                         if res.pair_b >= active_id_b {
                             npu_ms_sum += res.npu_ms;
+                            if npu_samples.len() == 4096 { npu_samples.pop_front(); }
+                            npu_samples.push_back(res.npu_ms);
                             npu_runs += 1;
                             npu_win_sum += res.npu_ms;
                             npu_win_cnt += 1;
@@ -2202,6 +2204,10 @@ fn main() {
                     _ => 120.0,
                 }
             };
+            let target_fps = if active && !static_throttle && matches!(mode_idx, 2 | 3 | 4 | 6)
+                && ema_pipe_s > ema_dt_s * 0.8 {
+                target_fps.min((base_fps * 1.5).max(base_fps))
+            } else { target_fps };
             let target_dt = Duration::from_secs_f64(1.0 / target_fps);
             let now = Instant::now();
             if now >= next_adaptive_tick {
@@ -2296,7 +2302,20 @@ fn main() {
 
                 let use_ex_bridge = ramp_dir != 0 && best_latest.map(|fi| s_now > flow_slots[fi].qpc_b).unwrap_or(false);
 
-                let (disp_sa, disp_sb, disp_fslot, alpha, mode, p_now) = if use_ex_bridge {
+                let predictive = LATENCY_MODE.load(Ordering::Relaxed) && active && ramp_dir >= 0 && !split_mode;
+                let (disp_sa, disp_sb, disp_fslot, alpha, mode, p_now) = if predictive {
+                    if let Some(fi) = best_latest {
+                        let fs = flow_slots[fi];
+                        if let Some(beta) = policy::prediction_fraction(now_s, fs.qpc_a, fs.qpc_b, fallback_qpc, fs.scene_cut, is_idle_static) {
+                            last_disp_flow_slot = fi;
+                            (fs.slot_a, fs.slot_b, fi, beta, 3, fs.qpc_b)
+                        } else {
+                            (fallback_slot, fallback_slot, fi, 1.0, 1, fallback_qpc)
+                        }
+                    } else {
+                        (fallback_slot, fallback_slot, 0, 1.0, 1, fallback_qpc)
+                    }
+                } else if use_ex_bridge {
                     // Brief forward extrapolation bridge ONLY during smooth enable/disable ramp!
                     if let Some(fi) = best_latest {
                         last_disp_flow_slot = fi;
@@ -2356,14 +2375,24 @@ fn main() {
                     (fallback_slot, fallback_slot, 0, 1.0, 1, fallback_qpc)
                 };
 
+                if ADAPT_QUALITY.load(Ordering::Relaxed) {
+                    // Base this decision on the measured completed pipeline, not advertised NPU TOPS.
+                    let use_b1 = policy::adaptive_refinement(USE_BLOCK1.load(Ordering::Relaxed), has_b1_model, ema_pipe_s, ema_dt_s);
+                    USE_BLOCK1.store(use_b1, Ordering::Relaxed);
+                }
                 let cur_flags = (if USE_BLOCK1.load(Ordering::Relaxed) { 1 } else { 0 })
                     | (if active { 2 } else { 0 })
                     | (if show_graph { 8 } else { 0 })
-                    | (if autostart_on { 16 } else { 0 });
+                    | (if autostart_on { 16 } else { 0 })
+                    | (if LATENCY_MODE.load(Ordering::Relaxed) { 32 } else { 0 })
+                    | (if ADAPT_QUALITY.load(Ordering::Relaxed) { 64 } else { 0 })
+                    | (if has_b1_model { 128 } else { 0 });
 
                 if active {
                     let true_age_ms = ((now_s - p_now) * 1000.0).max(0.0);
                     scene_age_sum += true_age_ms;
+                    source_age_total += true_age_ms;
+                    source_age_count += 1;
                     scene_age_cnt += 1;
                     if has_prev_p {
                         let dp = p_now - prev_p_s;
@@ -2376,7 +2405,7 @@ fn main() {
                             mot_repeats += 1;
                         }
                     }
-                    if use_ex_bridge {
+                    if use_ex_bridge || predictive {
                         // Do not poison steady-state interpolation monotonic guard with extrapolated future P
                         has_prev_p = false;
                     } else if chosen.is_some() {
@@ -2399,6 +2428,7 @@ fn main() {
                         Some(srv_ring[disp_sa].clone()), Some(srv_ring[disp_sb].clone()),
                         Some(srv_flow_ref[disp_fslot].clone()), Some(srv_mask_ref[disp_fslot].clone()),
                         Some(srv_d_ring[disp_sa].clone()), Some(srv_d_ring[disp_sb].clone()),
+                        Some(srv_font.clone()),
                     ]));
                     let mut m_cb = D3D11_MAPPED_SUBRESOURCE::default();
                     ctx.Map(&cb, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut m_cb)).unwrap();
@@ -2418,7 +2448,11 @@ fn main() {
                     };
                     ctx.Unmap(&cb, 0);
                     ctx.Draw(3, 0);
-                    let _ = swap_chain.Present(0, present_flags);
+                    if swap_chain.Present(0, present_flags).is_ok() {
+                        out_frames += 1;
+                        fps_win_out += 1;
+                        if mode == 0 || mode == 3 { generated_submitted += 1; }
+                    } else { present_errors += 1; }
                     if !window_shown && (active || menu_open) {
                         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                         let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, width as i32, height as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -2426,8 +2460,6 @@ fn main() {
                     }
                 }
                 last_present = Instant::now();
-                out_frames += 1;
-                fps_win_out += 1;
 
                 next_adaptive_tick += target_dt;
                 if now.saturating_duration_since(next_adaptive_tick) > target_dt * 2 {
@@ -2479,14 +2511,19 @@ fn main() {
     }
 
     drop(tx_in);
+    drop(rx_out);
     let _ = npu_thread.join();
 
     let total_s = t_start.elapsed().as_secs_f64();
     let avg_npu = if npu_runs > 0 { npu_ms_sum / npu_runs as f64 } else { 0.0 };
     let avg_gpu = if npu_runs > 0 { gpu_ms_sum / npu_runs as f64 } else { 0.0 };
+    let mut ordered: Vec<f64> = npu_samples.into_iter().filter(|v| v.is_finite()).collect();
+    ordered.sort_by(|a,b| a.total_cmp(b));
+    let p95 = if ordered.is_empty() { 0.0 } else { ordered[((ordered.len()-1) as f64*0.95).ceil() as usize] };
+    let source_age = if source_age_count == 0 { 0.0 } else { source_age_total/source_age_count as f64 };
     let json = format!(
-        "{{\"ok\":true,\"duration_s\":{:.2},\"resolution\":[{},{}],\"real_captured_fps\":{:.1},\"output_displayed_fps\":{:.1},\"avg_npu_ms\":{:.2},\"avg_gpu_ms\":{:.2}}}",
-        total_s, width, height, real_frames as f64 / total_s, out_frames as f64 / total_s, avg_npu, avg_gpu
+        "{{\"ok\":true,\"duration_s\":{:.2},\"resolution\":[{},{}],\"real_captured_fps\":{:.1},\"output_submitted_fps\":{:.1},\"generated_submissions\":{},\"present_errors\":{},\"avg_motion_worker_ms\":{:.2},\"p95_recent_motion_worker_ms\":{:.2},\"avg_gpu_cpu_submission_ms\":{:.2},\"avg_source_frame_age_ms\":{:.2}}}",
+        total_s, width, height, real_frames as f64/total_s, out_frames as f64/total_s, generated_submitted, present_errors, avg_npu, p95, avg_gpu, source_age
     );
     println!("RUST_NPU_STATS: {json}");
     if !stats_out.is_empty() {
@@ -2555,5 +2592,19 @@ use_b1=0
         assert!(is_vitis_ep_pkg_name("WindowsWorkload.EP.AMD.VitisAI.Framework.1.8_1.8.80.0_x64__8wekyb3d8bbwe"));
         assert!(is_vitis_ep_pkg_name("WindowsWorkload.EP.AMD.VitisAI.1.8_1.8.58.0_x64__8wekyb3d8bbwe"));
         assert!(!is_vitis_ep_pkg_name("Microsoft.WindowsStore_22401.1401.0.0_x64__8wekyb3d8bbwe"));
+    }
+}
+
+
+#[cfg(test)]
+mod overlay_shader_tests {
+    use super::*;
+    #[test]
+    fn shaders_compile_and_atlas_is_complete() {
+        assert_eq!(include_bytes!("../assets/ui-font.r8").len(), 384*192);
+        for entry in [s!("ps_copy"), s!("ps_warp"), s!("ps_refine_flow"), s!("ps_downscale")] {
+            assert!(!compile_shader(entry, s!("ps_5_0")).is_empty());
+        }
+        assert!(!compile_shader(s!("vs_main"), s!("vs_5_0")).is_empty());
     }
 }
