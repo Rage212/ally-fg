@@ -1,4 +1,4 @@
-# Ally FrameGen Next (0.5.3 experimental)
+# Ally FrameGen Next (0.5.4 experimental)
 
 Experimental MIT-licensed development fork based on [Ally FrameGen v0.4.4](https://github.com/sdil87/ally-fg) by SDil.
 
@@ -25,3 +25,6 @@ Opening the menu requests normal Windows foreground focus; closing with B or Vie
 
 ## Automatic Next update channel
 From v0.5.3, the installed app checks the public Rage212/ally-fg experimental releases while frame generation is off (startup and every six hours idle), or right-click the tray icon and choose **Check for updates (Next channel)**. The updater compares numeric versions, validates the GitHub release asset SHA-256 and size, and asks before downloading/installing. It asks the running app to exit, runs the verified installer and restarts with FG off. No GitHub login/token is needed. Use `--no-update-check` to disable automatic checks. Only newer, published `next-vX.Y.Z` prereleases are eligible. Installers are unsigned; asset hashes establish integrity, not independent publisher authentication.
+
+## Tile HUD and predictive diagnostics
+The menu uses a two-column grid: D-pad moves, A changes, X goes to the previous multiplier, B closes. The three HUD tiles show captured FPS, successful overlay submissions (not displayed/unique FPS), and generated or predicted submissions per second. Prediction allows up to 90% of the measured interval, capped at 30ms. The flow must still match the latest captured frame, and scene cuts/static content fall back to raw. Split-screen now supports prediction; the right side is raw. The menu shows the dominant prediction rejection reason if no prediction succeeded. A local last-session-stats.json is written when the app exits normally; no diagnostic upload.

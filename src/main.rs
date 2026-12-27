@@ -37,7 +37,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Input::XboxController::{
     XInputGetState, XInputSetState, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BACK,
     XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT,
-    XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_RIGHT_THUMB, XINPUT_GAMEPAD_START, XINPUT_STATE,
+    XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_RIGHT_THUMB, XINPUT_GAMEPAD_START, XINPUT_GAMEPAD_X, XINPUT_STATE,
     XINPUT_VIBRATION,
 };
 use windows::Win32::UI::Shell::{
@@ -81,6 +81,10 @@ cbuffer Params : register(b0) {
     int uMenuOpen;
     int uMenuSel;
     int uFlags; // bit0=block1, bit1=fg_on, bit3=show_graph, bit4=autostart_on
+    int uGenFps;
+    int uPredFps;
+    int uPredReason;
+    int uPredPercent;
     float4 uGraph[16]; // 64 recent frametime samples in ms
 };
 
@@ -126,7 +130,7 @@ bool sample_glyph(int g, int cx, int cy) {
 
 static const int UI_LABELS[160] = {70,82,65,77,69,32,77,85,76,84,73,80,76,73,69,82,32,32,32,32,83,80,76,73,84,32,67,79,77,80,65,82,73,83,79,78,32,32,32,32,70,82,65,77,69,32,84,73,77,69,32,71,82,65,80,72,32,32,32,32,70,80,83,32,67,79,85,78,84,69,82,32,32,32,32,32,32,32,32,32,83,84,65,82,84,32,65,84,32,76,79,71,73,78,32,32,32,32,32,32,70,82,65,77,69,32,71,69,78,69,82,65,84,73,79,78,32,32,32,32,76,79,87,32,76,65,84,69,78,67,89,32,32,32,32,32,32,32,32,32,77,79,84,73,79,78,32,81,85,65,76,73,84,89,32,32,32,32,32,32};
 static const int UI_VALUES[180] = {50,88,32,32,32,32,32,32,32,32,32,32,51,88,32,32,32,32,32,32,32,32,32,32,65,55,50,32,32,32,32,32,32,32,32,32,65,57,48,32,32,32,32,32,32,32,32,32,65,49,50,48,32,32,32,32,32,32,32,32,52,88,32,32,32,32,32,32,32,32,32,32,65,54,48,32,32,32,32,32,32,32,32,32,79,70,70,32,32,32,32,32,32,32,32,32,79,78,32,32,32,32,32,32,32,32,32,32,80,82,69,68,73,67,84,32,32,32,32,32,66,65,76,65,78,67,69,68,32,32,32,32,70,65,83,84,32,32,32,32,32,32,32,32,82,69,70,73,78,69,32,32,32,32,32,32,65,68,65,80,84,73,86,69,32,32,32,32,85,78,65,86,65,73,76,65,66,76,69,32};
-static const int UI_TEXTS[300] = {65,76,76,89,32,70,82,65,77,69,71,69,78,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,78,80,85,32,77,79,84,73,79,78,32,69,78,71,73,78,69,32,32,32,32,32,32,32,32,32,32,32,32,32,67,65,80,84,85,82,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,79,85,84,80,85,84,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,66,32,67,76,79,83,69,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,68,80,65,68,32,78,65,86,73,71,65,84,69,32,32,32,65,32,67,72,65,78,71,69,32,32,32,32,32,32,69,88,80,69,82,73,77,69,78,84,65,76,32,80,82,69,68,73,67,84,73,79,78,32,32,32,32,32,32,32,83,84,65,78,68,65,82,68,32,73,78,84,69,82,80,79,76,65,84,73,79,78,32,32,32,32,32,32,32,32,77,69,78,85,32,70,79,67,85,83,69,68,32,45,32,78,79,84,32,69,88,67,76,85,83,73,86,69,32,32,66,65,67,75,71,82,79,85,78,68,32,73,78,80,85,84,32,80,79,83,83,73,66,76,69,32,32,32,32,32};
+static const int UI_TEXTS[720] = {65,76,76,89,32,70,82,65,77,69,71,69,78,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,78,80,85,32,77,79,84,73,79,78,32,69,78,71,73,78,69,32,32,32,32,32,32,32,32,32,32,32,32,32,67,65,80,84,85,82,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,79,85,84,80,85,84,32,83,85,66,77,73,84,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,66,32,67,76,79,83,69,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,68,80,65,68,32,83,69,76,69,67,84,32,32,32,65,32,78,69,88,84,32,32,32,88,32,66,65,67,75,32,69,88,80,69,82,73,77,69,78,84,65,76,32,80,82,69,68,73,67,84,73,79,78,32,32,32,32,32,32,32,83,84,65,78,68,65,82,68,32,73,78,84,69,82,80,79,76,65,84,73,79,78,32,32,32,32,32,32,32,32,77,69,78,85,32,70,79,67,85,83,69,68,32,45,32,78,79,84,32,69,88,67,76,85,83,73,86,69,32,32,66,65,67,75,71,82,79,85,78,68,32,73,78,80,85,84,32,80,79,83,83,73,66,76,69,32,32,32,32,32,82,69,65,76,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,79,85,84,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,71,69,78,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,80,82,69,68,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,80,82,69,68,73,67,84,73,79,78,32,65,67,84,73,86,69,32,32,32,32,32,32,32,32,32,32,32,32,32,78,79,32,86,65,76,73,68,32,77,79,84,73,79,78,32,80,65,73,82,32,32,32,32,32,32,32,32,32,32,87,65,73,84,73,78,71,32,70,79,82,32,67,85,82,82,69,78,84,32,70,76,79,87,32,32,32,32,32,32,80,82,69,68,73,67,84,32,84,79,79,32,69,65,82,76,89,32,32,32,32,32,32,32,32,32,32,32,32,32,77,79,84,73,79,78,32,70,76,79,87,32,84,79,79,32,76,65,84,69,32,32,32,32,32,32,32,32,32,32,83,84,65,84,73,67,32,79,82,32,83,67,69,78,69,32,67,85,84,32,32,32,32,32,32,32,32,32,32,32,73,78,86,65,76,73,68,32,77,79,84,73,79,78,32,73,78,84,69,82,86,65,76,32,32,32,32,32,32,32,80,82,69,68,73,67,84,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,71,69,78,69,82,65,84,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,80,82,69,68,73,67,84,73,79,78,32,79,70,70,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32};
 
 float glyph_alpha(int code, float2 p, float scale) {
     if (code < 32 || code > 127) return 0.0;
@@ -173,42 +177,53 @@ int row_value(int row){
 }
 float3 draw_menu_hud(float3 base,float2 pos) {
     float scale=clamp(uRes.y/1080.0,0.6,1.15);
-    float2 p=(pos-float2(16,52))/scale;
-    if(any(p < -5.0)||p.x>552||p.y>572)return base;
-    float3 dark=float3(0.035,0.048,0.075);
-    float3 card=float3(0.065,0.086,0.125);
-    float3 accent=float3(0.23,0.86,0.72);
-    float3 textCol=float3(0.91,0.94,0.98);
-    float3 muted=float3(0.48,0.58,0.69);
-    float3 col=ink(base,rr(p,float2(0,0),float2(548,568),18)*0.98,dark);
-    col=ink(col,rr(p,float2(18,17),float2(5,47),2),accent);
-    col=ink(col,text_alpha(p-float2(31,13),1.30,2,0),textCol);
-    col=ink(col,text_alpha(p-float2(32,44),0.85,2,1),muted);
-    col=ink(col,rr(p,float2(18,82),float2(250,70),11),card);
-    col=ink(col,rr(p,float2(280,82),float2(250,70),11),card);
-    col=ink(col,text_alpha(p-float2(31,87),0.79,2,2),muted);
-    col=ink(col,text_alpha(p-float2(293,87),0.79,2,3),muted);
-    col=ink(col,number_alpha(p-float2(28,105),uRealFps,1.35),textCol);
-    col=ink(col,number_alpha(p-float2(290,105),uOutFps,1.35),accent);
-    int row=int((p.y-166)/42);
-    if(p.y>=166 && p.y<502 && row>=0 && row<8){
-        float y=166+row*42;
-        float sel=row==uMenuSel?1.0:0.0;
-        col=ink(col,rr(p,float2(18,y+2),float2(512,38),9),
-          lerp(card,float3(0.10,0.23,0.25),sel));
-        if(sel>0.5) col=ink(col,rr(p,float2(20,y+9),float2(3,24),1),accent);
-        col=ink(col,text_alpha(p-float2(32,y+6),0.97,0,row),textCol);
-        col=ink(col,text_alpha(p-float2(366,y+6),0.91,1,row_value(row)),accent);
+    float2 p=(pos-float2(16,67))/scale;
+    if(any(p < -4.0)||p.x>650||p.y>624)return base;
+    float3 dark=float3(0.026,0.036,0.052);
+    float3 card=float3(0.058,0.079,0.105);
+    float3 accent=float3(0.28,0.88,0.76);
+    float3 textCol=float3(0.92,0.95,0.98);
+    float3 muted=float3(0.57,0.66,0.73);
+    float3 edge=float3(0.12,0.18,0.22);
+    bool pred=(uFlags&32)!=0;
+    float3 col=ink(base,rr(p,float2(0,0),float2(646,620),20)*0.99,dark);
+    col=ink(col,rr(p,float2(19,19),float2(6,46),3),accent);
+    col=ink(col,text_alpha(p-float2(34,12),1.28,2,0),textCol);
+    col=ink(col,text_alpha(p-float2(35,43),0.83,2,1),muted);
+
+    for(int metric=0;metric<3;metric++){
+        float x=18+metric*207;
+        col=ink(col,rr(p,float2(x,82),float2(196,79),13),edge);
+        col=ink(col,rr(p,float2(x+1,83),float2(194,77),12),card);
+        int label=metric==0?2:(metric==1?3:(pred?21:22));
+        int value=metric==0?uRealFps:(metric==1?uOutFps:(pred?uPredFps:uGenFps));
+        col=ink(col,text_alpha(p-float2(x+10,89),0.73,2,label),muted);
+        col=ink(col,number_alpha(p-float2(x+10,109),value,1.40),accent);
     }
-    col=ink(col,text_alpha(p-float2(19,507),0.85,2,((uFlags&256)!=0)?8:9),((uFlags&256)!=0)?accent:float3(1.0,0.72,0.38));
-    col=ink(col,text_alpha(p-float2(19,537),0.79,2,5),textCol);
-    col=ink(col,text_alpha(p-float2(356,537),0.66,2,4),muted);
+
+    int row=(int)((p.y-177)/91);
+    int column=p.x>=322.0?1:0;
+    int item=row*2+column;
+    if(p.y>=177 && p.y<541 && item>=0 && item<8){
+        float2 origin=float2(18+column*310,177+row*91);
+        bool selected=item==uMenuSel;
+        col=ink(col,rr(p,origin,float2(300,82),12),selected?accent:edge);
+        col=ink(col,rr(p,origin+float2(2,2),float2(296,78),10),selected?float3(0.09,0.20,0.21):card);
+        col=ink(col,text_alpha(p-origin-float2(12,9),0.82,0,item),muted);
+        col=ink(col,text_alpha(p-origin-float2(12,36),1.18,1,row_value(item)),selected?accent:textCol);
+        col=ink(col,rr(p,origin+float2(274,10),float2(13,13),4),selected?accent:edge);
+    }
+    int status=pred?((uPredPercent>0)?14:clamp(uPredReason+14,15,20)):23;
+    col=ink(col,text_alpha(p-float2(18,544),0.77,2,status),pred&&uPredPercent==0?float3(1.0,0.72,0.38):accent);
+    col=ink(col,text_alpha(p-float2(347,544),0.68,2,((uFlags&256)!=0)?8:9),muted);
+    col=ink(col,text_alpha(p-float2(18,577),0.82,2,5),textCol);
+    col=ink(col,text_alpha(p-float2(515,577),0.82,2,4),muted);
     return col;
 }
 
 // SteamOS Gamescope-style live frametime graph (64 samples, 0..33ms) next to FPS pill!
 float3 draw_frametime_graph(float3 base, float2 pos) {
-    int gx = int(pos.x) - 146;
+    int gx = int(pos.x) - 239;
     int gy = int(pos.y) - 14;
     if (gx < 0 || gy < 0 || gx >= 134 || gy >= 31) return base;
 
@@ -246,11 +261,16 @@ float3 draw_frametime_graph(float3 base, float2 pos) {
 
 float3 draw_fps_hud(float3 base, float2 pos) {
     float2 p=pos-float2(14,14);
-    if(any(p<0)||p.x>=126||p.y>=31)return base;
-    float3 col=ink(base,rr(p,float2(0,0),float2(126,31),8)*0.92,float3(0.035,0.048,0.075));
-    col=ink(col,number_alpha(p-float2(0,2),uRealFps,0.85),float3(0.91,0.94,0.98));
-    col=ink(col,glyph_alpha(47,p-float2(51,2),0.85),float3(0.48,0.58,0.69));
-    col=ink(col,number_alpha(p-float2(65,2),uOutFps,0.85),float3(0.23,0.86,0.72));
+    if(any(p<0)||p.x>=216||p.y>=46)return base;
+    int tile=(int)(p.x/72.0);
+    float2 q=p-float2(tile*72,0);
+    bool pred=(uFlags&32)!=0;
+    int label=tile==0?10:(tile==1?11:(pred?13:12));
+    int value=tile==0?uRealFps:(tile==1?uOutFps:(pred?uPredFps:uGenFps));
+    float3 accent=float3(0.28,0.88,0.76);
+    float3 col=ink(base,rr(q,float2(0,0),float2(67,44),7)*0.96,float3(0.035,0.048,0.075));
+    col=ink(col,text_alpha(q-float2(7,3),0.54,2,label),float3(0.65,0.73,0.79));
+    col=ink(col,number_alpha(q-float2(5,18),value,0.78),tile==2&&value==0?float3(1.0,0.72,0.38):accent);
     return col;
 }
 
@@ -288,7 +308,7 @@ float4 ps_copy(VSOut i) : SV_TARGET {
     if (uSplit != 0 && abs(i.pos.x - uRes.x * 0.5) < 1.5) {
         out_col = float3(0.20, 0.90, 1.0);
     }
-    if (i.pos.x < 286.0 && i.pos.y < 275.0) {
+    if (i.pos.x < 380.0 && i.pos.y < 275.0) {
         if (uShowFps != 0) { out_col = draw_fps_hud(out_col, i.pos.xy); }
         if ((uFlags & 8) != 0) { out_col = draw_frametime_graph(out_col, i.pos.xy); }
     }
@@ -447,7 +467,7 @@ float4 ps_warp(VSOut i) : SV_TARGET {
     if (uSplit != 0 && abs(i.pos.x - uRes.x * 0.5) < 1.5) {
         out_col = float3(0.20, 0.90, 1.0);
     }
-    if (i.pos.x < 286.0 && i.pos.y < 275.0) {
+    if (i.pos.x < 380.0 && i.pos.y < 275.0) {
         if (uShowFps != 0) { out_col = draw_fps_hud(out_col, i.pos.xy); }
         if ((uFlags & 8) != 0) { out_col = draw_frametime_graph(out_col, i.pos.xy); }
     }
@@ -469,6 +489,10 @@ struct ParamsCB {
     menu_open: i32,
     menu_sel: i32,
     flags: i32,
+    gen_fps: i32,
+    pred_fps: i32,
+    pred_reason: i32,
+    pred_percent: i32,
     graph: [f32; 64],
 }
 
@@ -1508,6 +1532,14 @@ fn main() {
     let mut fps_win_out: u64 = 0;
     let mut disp_real_fps: i32 = 0;
     let mut disp_out_fps: i32 = 0;
+    let mut fps_win_gen: u64 = 0;
+    let mut fps_win_pred: u64 = 0;
+    let mut pred_window: [u64;7] = [0;7];
+    let mut pred_total: [u64;7] = [0;7];
+    let mut disp_gen_fps: i32 = 0;
+    let mut disp_pred_fps: i32 = 0;
+    let mut disp_pred_percent: i32 = 0;
+    let mut disp_pred_reason: i32 = 1;
     let mut npu_ms_sum: f64 = 0.0;
     let mut npu_samples = std::collections::VecDeque::<f64>::with_capacity(4096);
     let mut source_age_total: f64 = 0.0;
@@ -1697,6 +1729,7 @@ fn main() {
                 let right = (btns & XINPUT_GAMEPAD_DPAD_RIGHT.0) != 0;
                 let btn_a = (btns & XINPUT_GAMEPAD_A.0) != 0;
                 let btn_b = (btns & XINPUT_GAMEPAD_B.0) != 0;
+                let btn_x = (btns & XINPUT_GAMEPAD_X.0) != 0;
 
                 if back && start {
                     if !prev_menu_combo {
@@ -1727,14 +1760,18 @@ fn main() {
                         menu_close_pending = true;
                     } else if menu_armed && last_nav_t.elapsed() > Duration::from_millis(180) {
                         if up {
-                            menu_sel = (menu_sel + policy::MENU_ROWS - 1) % policy::MENU_ROWS;
+                            menu_sel = policy::menu_move(menu_sel,0,-1);
                             last_nav_t = Instant::now();
                             pulse_rumble(&mut rumble_until, 12000);
                         } else if down {
-                            menu_sel = (menu_sel + 1) % policy::MENU_ROWS;
+                            menu_sel = policy::menu_move(menu_sel,0,1);
                             last_nav_t = Instant::now();
                             pulse_rumble(&mut rumble_until, 12000);
-                        } else if left || right || btn_a {
+                        } else if left || right {
+                            menu_sel = policy::menu_move(menu_sel,if left {-1} else {1},0);
+                            last_nav_t = Instant::now();
+                            pulse_rumble(&mut rumble_until, 12000);
+                        } else if btn_a || btn_x {
                             last_nav_t = Instant::now();
                             pulse_rumble(&mut rumble_until, 22000);
                             match menu_sel {
@@ -1742,7 +1779,7 @@ fn main() {
                                     // Menu order: 2X(0) -> 3X(1) -> 4X(5) -> A60(6) -> A72(2) -> A90(3) -> A120(4)
                                     const ORDER: [i32; 7] = [0, 1, 5, 6, 2, 3, 4];
                                     let pos = ORDER.iter().position(|&m| m == mode_idx).unwrap_or(0);
-                                    mode_idx = ORDER[if left { (pos + 6) % 7 } else { (pos + 1) % 7 }];
+                                    mode_idx = ORDER[if btn_x { (pos + 6) % 7 } else { (pos + 1) % 7 }];
                                 }
                                 1 => { split_mode = !split_mode; }
                                 2 => { show_graph = !show_graph; }
@@ -1922,6 +1959,12 @@ fn main() {
         if win_dt >= 0.5 {
             disp_real_fps = ((fps_win_real as f64) / win_dt).round() as i32;
             disp_out_fps = ((fps_win_out as f64) / win_dt).round() as i32;
+            disp_gen_fps = (fps_win_gen as f64 / win_dt).round() as i32;
+            disp_pred_fps = (fps_win_pred as f64 / win_dt).round() as i32;
+            let attempts: u64 = pred_window.iter().sum();
+            disp_pred_percent = if attempts>0 { (100*pred_window[0]/attempts) as i32 } else {0};
+            disp_pred_reason = (1..7).max_by_key(|&i| pred_window[i]).filter(|&i| pred_window[i]>0).unwrap_or(1) as i32;
+            fps_win_gen=0; fps_win_pred=0; pred_window=[0;7];
             fps_win_t = Instant::now();
             fps_win_real = 0;
             fps_win_out = 0;
@@ -2422,15 +2465,21 @@ fn main() {
 
                 let use_ex_bridge = ramp_dir != 0 && best_latest.map(|fi| s_now > flow_slots[fi].qpc_b).unwrap_or(false);
 
-                let predictive = LATENCY_MODE.load(Ordering::Relaxed) && active && ramp_dir >= 0 && !split_mode;
+                let predictive = LATENCY_MODE.load(Ordering::Relaxed) && active && ramp_dir >= 0;
+                let mut pred_status: usize = policy::PredictionReject::NoPair as usize;
                 let (disp_sa, disp_sb, disp_fslot, alpha, mode, p_now) = if predictive {
                     if let Some(fi) = best_latest {
                         let fs = flow_slots[fi];
-                        if let Some(beta) = policy::prediction_fraction(now_s, fs.qpc_a, fs.qpc_b, fallback_qpc, fs.scene_cut, is_idle_static) {
-                            last_disp_flow_slot = fi;
-                            (fs.slot_a, fs.slot_b, fi, beta, 3, fs.qpc_b)
-                        } else {
-                            (fallback_slot, fallback_slot, fi, 1.0, 1, fallback_qpc)
+                        match policy::prediction_fraction(now_s, fs.qpc_a, fs.qpc_b, fallback_qpc, fs.scene_cut, is_idle_static) {
+                            Ok(beta) => {
+                                pred_status=0;
+                                last_disp_flow_slot = fi;
+                                (fs.slot_a, fs.slot_b, fi, beta, 3, fs.qpc_b)
+                            }
+                            Err(reason) => {
+                                pred_status=reason as usize;
+                                (fallback_slot, fallback_slot, fi, 1.0, 1, fallback_qpc)
+                            }
                         }
                     } else {
                         (fallback_slot, fallback_slot, 0, 1.0, 1, fallback_qpc)
@@ -2565,6 +2614,10 @@ fn main() {
                         menu_open: if menu_open { 1 } else { 0 },
                         menu_sel,
                         flags: cur_flags,
+                        gen_fps: disp_gen_fps,
+                        pred_fps: disp_pred_fps,
+                        pred_reason: disp_pred_reason,
+                        pred_percent: disp_pred_percent,
                         graph: graph_ring,
                     };
                     ctx.Unmap(&cb, 0);
@@ -2572,7 +2625,12 @@ fn main() {
                     if swap_chain.Present(0, present_flags).is_ok() {
                         out_frames += 1;
                         fps_win_out += 1;
-                        if mode == 0 || mode == 3 { generated_submitted += 1; }
+                        if mode == 0 || mode == 3 { generated_submitted += 1; fps_win_gen += 1; }
+                        if predictive {
+                            pred_window[pred_status] += 1;
+                            pred_total[pred_status] += 1;
+                            if pred_status == 0 { fps_win_pred += 1; }
+                        }
                     } else { present_errors += 1; }
                     if !window_shown && (active || menu_open) {
                         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -2644,10 +2702,11 @@ fn main() {
     let p95 = if ordered.is_empty() { 0.0 } else { ordered[((ordered.len()-1) as f64*0.95).ceil() as usize] };
     let source_age = if source_age_count == 0 { 0.0 } else { source_age_total/source_age_count as f64 };
     let json = format!(
-        "{{\"ok\":true,\"duration_s\":{:.2},\"resolution\":[{},{}],\"real_captured_fps\":{:.1},\"output_submitted_fps\":{:.1},\"generated_submissions\":{},\"present_errors\":{},\"avg_motion_worker_ms\":{:.2},\"p95_recent_motion_worker_ms\":{:.2},\"avg_gpu_cpu_submission_ms\":{:.2},\"avg_source_frame_age_ms\":{:.2}}}",
-        total_s, width, height, real_frames as f64/total_s, out_frames as f64/total_s, generated_submitted, present_errors, avg_npu, p95, avg_gpu, source_age
+        "{{\"ok\":true,\"duration_s\":{:.2},\"resolution\":[{},{}],\"real_captured_fps\":{:.1},\"output_submitted_fps\":{:.1},\"generated_submissions\":{},\"prediction_submitted\":{},\"prediction_no_pair\":{},\"prediction_stale_pair\":{},\"prediction_too_early\":{},\"prediction_too_late\":{},\"prediction_static_cut\":{},\"prediction_invalid_span\":{},\"present_errors\":{},\"avg_motion_worker_ms\":{:.2},\"p95_recent_motion_worker_ms\":{:.2},\"avg_gpu_cpu_submission_ms\":{:.2},\"avg_source_frame_age_ms\":{:.2}}}",
+        total_s, width, height, real_frames as f64/total_s, out_frames as f64/total_s, generated_submitted, pred_total[0], pred_total[1], pred_total[2], pred_total[3], pred_total[4], pred_total[5], pred_total[6], present_errors, avg_npu, p95, avg_gpu, source_age
     );
     println!("RUST_NPU_STATS: {json}");
+    let _ = std::fs::write(app_dir().join("last-session-stats.json"), &json);
     if !stats_out.is_empty() {
         let _ = std::fs::write(&stats_out, &json);
     }
