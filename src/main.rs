@@ -383,8 +383,13 @@ float4 ps_warp(VSOut i) : SV_TARGET {
         float3 c_ext = t1.Sample(samp, saturate(uv_ext)).rgb;
         float3 raw1_f = t1.Sample(samp, i.uv).rgb;
         float fb_err = length((float2(fl0.xy) + float2(fl0.zw)) * uRes);
-        float disocc = smoothstep(8.0, 24.0, fb_err);
-        out_col = lerp(raw1_f, c_ext, v_ext * (1.0 - disocc * 0.65));
+        // Reduce rubber-sheet distortion in uncertain / discontinuous motion.
+        // Preserve rapid coherent motion; attenuate large displacement only when
+        // disagreement is also present. A rejected pixel keeps the real frame.
+        float motion_px = length((uv_ext - i.uv) * uRes);
+        float disagreement = smoothstep(5.0, 20.0, fb_err);
+        float risky = max(disagreement, smoothstep(18.0, 60.0, motion_px) * smoothstep(2.0, 9.0, fb_err));
+        out_col = lerp(raw1_f, c_ext, v_ext * (1.0 - risky));
 
         // 1:1 thin static HUD / crosshair lock (same universal high-freq check)
         min16float3 raw1 = (min16float3)raw1_f;
@@ -468,6 +473,13 @@ float4 ps_warp(VSOut i) : SV_TARGET {
 
         // 2. Universal 1:1 thin static HUD / 1-2px crosshair lock (zero hardcoded coordinates!)
         min16float3 raw1 = (min16float3)t1.SampleLevel(samp, i.uv, 0).rgb;
+        // Conflicting warped colours AND inconsistent motion indicate unreliable
+        // geometry. Prefer the nearest real endpoint over stretching those pixels.
+        float uncertain = smoothstep(0.15, 0.34, float(best_err)) * smoothstep(8.0, 24.0, float(fb_err));
+        if (uncertain > 0.01) {
+            float3 real_near = uAlpha < 0.5 ? t0.SampleLevel(samp, i.uv, 0).rgb : float3(raw1);
+            out_col = lerp(out_col, real_near, uncertain);
+        }
         min16float3 d1_c = (min16float3)td1.SampleLevel(samp, i.uv, 0).rgb;
         min16float3 rhf_v = abs(raw1 - d1_c);
         min16float raw_hf = (rhf_v.r + rhf_v.g + rhf_v.b) * min16float(0.3333333);
@@ -1566,6 +1578,7 @@ fn main() {
     let mut last_present = t_start;
     let mut next_adaptive_tick = t_start;
     let mut ema_dt_s: f64 = 1.0 / 45.0;
+    let mut predictive_limited = false;
     let mut real_frames: u64 = 0;
     let mut out_frames: u64 = 0;
     let mut fps_win_t = t_start;
@@ -2473,6 +2486,12 @@ fn main() {
                 && ema_pipe_s > ema_dt_s * 0.8 {
                 target_fps.min((base_fps * 1.5).max(base_fps))
             } else { target_fps };
+            let prediction_active = LATENCY_MODE.load(Ordering::Relaxed) && active && ramp_dir >= 0;
+            predictive_limited = prediction_active && policy::predictive_load_limited(predictive_limited, ema_pipe_s, ema_dt_s);
+            // The selected multiplier remains a ceiling, not a promise of useful new frames.
+            let target_fps = if predictive_limited && !static_throttle {
+                target_fps.min((base_fps * 2.0).clamp(24.0,120.0))
+            } else { target_fps };
             let target_dt = Duration::from_secs_f64(1.0 / target_fps);
             let now = Instant::now();
             if now >= next_adaptive_tick {
@@ -2599,7 +2618,8 @@ fn main() {
                         let elapsed = (s_now - base_qpc).max(0.0);
                         let beta = (elapsed / ema_dt_s.max(0.008)).clamp(0.0, 0.90) as f32;
                         let prev_sa = if fs.slot_a != base_slot { fs.slot_a } else { fs.slot_b };
-                        if !active || is_idle_static || fs.scene_cut || beta <= 0.04 {
+                        if !active || is_idle_static || fs.scene_cut || beta <= 0.04
+                            || (base_qpc-fs.qpc_b).abs() > 0.0005 {
                             (prev_sa, base_slot, fi, 1.0, 1, base_qpc)
                         } else {
                             (prev_sa, base_slot, fi, beta, 3, base_qpc + elapsed)
@@ -2753,10 +2773,7 @@ fn main() {
                 }
                 last_present = Instant::now();
 
-                next_adaptive_tick += target_dt;
-                if now.saturating_duration_since(next_adaptive_tick) > target_dt * 2 {
-                    next_adaptive_tick = now + target_dt;
-                }
+                next_adaptive_tick = now + policy::next_present_delay(target_dt, now.saturating_duration_since(next_adaptive_tick));
 
                 if lat_log_t.elapsed() >= Duration::from_secs(2) && scene_age_cnt > 0 {
                     let pname = match pipeline_mode { 0 => "BASE", 1 => "EXP_A", _ => "EXP_AB" };
@@ -2785,6 +2802,10 @@ fn main() {
                 let waiting_stage = pipeline_mode == 2 && (stage_pending[0] || stage_pending[1]) && !in_flight;
                 let cap_sleep = if waiting_stage {
                     rem.saturating_sub(Duration::from_micros(300)).min(Duration::from_millis(2))
+                } else if prediction_active {
+                    // Capture sooner than the next planned Present so the worker starts earlier.
+                    // Timer-based wait (not a busy spin); modest power tradeoff for fresher flow.
+                    rem.saturating_sub(Duration::from_micros(300)).min(Duration::from_millis(3))
                 } else if static_throttle {
                     // Keep DXGI capture & gamepad responsive (<=4ms) even while Present is throttled to 30Hz!
                     rem.saturating_sub(Duration::from_micros(300)).min(Duration::from_millis(4))

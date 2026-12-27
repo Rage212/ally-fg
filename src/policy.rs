@@ -25,6 +25,20 @@ pub fn prediction_fraction(now: f64, pair_a: f64, pair_b: f64,
     Ok((delta/span) as f32)
 }
 
+/// Reduce predictive presentation load when motion becomes available late in
+/// a source interval. Hysteresis prevents oscillation around the threshold.
+pub fn predictive_load_limited(previous: bool, pipe: f64, interval: f64) -> bool {
+    if !pipe.is_finite() || !interval.is_finite() || interval <= 0.0 { return true; }
+    pipe >= interval * (if previous { 0.42 } else { 0.55 })
+}
+
+/// Retain the fractional clock for normal jitter, but do not catch up with
+/// a compressed burst of Presents after a missed deadline.
+pub fn next_present_delay(interval: std::time::Duration, lateness: std::time::Duration) -> std::time::Duration {
+    if lateness > interval.mul_f64(0.30) { interval }
+    else { interval.saturating_sub(lateness) }
+}
+
 /// Navigate a two-column, four-row grid. Horizontal movement never changes a value.
 pub fn menu_move(selected:i32, dx:i32, dy:i32)->i32 {
     let row=selected.clamp(0,MENU_ROWS-1)/2;
@@ -64,6 +78,20 @@ mod tests {
         assert_eq!(menu_move(1,0,1),3);
         assert_eq!(menu_move(0,0,-1),6);
         assert_eq!(menu_move(7,0,1),1);
+    }
+    #[test] fn predictive_load_guard() {
+        assert!(predictive_load_limited(false,0.019,0.029)); // Cyberpunk report
+        assert!(predictive_load_limited(true,0.014,0.029));
+        assert!(!predictive_load_limited(false,0.014,0.029));
+        assert!(!predictive_load_limited(true,0.010,0.029));
+        assert!(predictive_load_limited(false,f64::NAN,0.029));
+    }
+    #[test] fn no_catchup_bursts() {
+        use std::time::Duration;
+        let interval=Duration::from_millis(10);
+        assert_eq!(next_present_delay(interval,Duration::from_millis(2)),Duration::from_millis(8));
+        assert_eq!(next_present_delay(interval,Duration::from_millis(6)),interval);
+        assert_eq!(next_present_delay(interval,Duration::from_millis(40)),interval);
     }
     #[test] fn quality_hysteresis() {
         assert!(adaptive_refinement(false,true,0.005,0.030));

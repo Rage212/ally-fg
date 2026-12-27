@@ -1,6 +1,6 @@
 # Ally FrameGen Next — development snapshot
 
-Based on sdil87/ally-fg 0.4.4, commit 6508f16a64cc3a725286e91a7c7fcf1a0887f45e. MIT upstream attribution is retained. This is an experimental development branch of Rage212/ally-fg. Experimental v0.5.5.
+Based on sdil87/ally-fg 0.4.4, commit 6508f16a64cc3a725286e91a7c7fcf1a0887f45e. MIT upstream attribution is retained. This is an experimental development branch of Rage212/ally-fg. Experimental v0.5.6.
 
 ## Implemented in this source
 - New GPU-rendered, antialiased font HUD with eight controller rows, dark card styling, explicit labels and live capture/submission counters.
@@ -55,3 +55,6 @@ The prior half-frame bound could reject current motion estimates before they cou
 
 ## Local paired benchmark
 The UI benchmark measures two equal 25s periods separated by 5s warmups, tracking captured/submitted/generated/raw repeats, prediction rejection counts, accepted motion-worker timing, CPU-side flow-ready age, source age and successful submission gaps. Reported p50/p95/p99 are not scan-out timing or input latency. No measurement of TDP or NPU utilization is implied. Keep the gameplay path and render settings identical and manually record TDP, base cap and game version. Run the comparison more than once to reduce order bias. No automatic upload.
+
+## v0.5.6 motion stability
+Cyberpunk v0.5.5 report showed ~19 ms median flow-ready age against ~29 ms source cadence, 18 predicted submissions/s and 1,262 repeated raw submissions in 25 s. Predictive load guard uses 55%/42% hysteresis to cap output to 2x, without limiting the game. Shorter capture waits, no catch-up bursts, and motion-confidence shader fallbacks aim to reduce choppy or rubber-sheet motion. Benchmark multiplier is the requested ceiling, not necessarily the effective rate. Shader fallbacks can increase raw-looking pixels or introduce local discontinuities. Hardware A/B and actual display/latency/power measurements remain required.
