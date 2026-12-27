@@ -1,6 +1,6 @@
 # Ally FrameGen Next — development snapshot
 
-Based on sdil87/ally-fg 0.4.4, commit 6508f16a64cc3a725286e91a7c7fcf1a0887f45e. MIT upstream attribution is retained. This is an experimental development branch of Rage212/ally-fg. Experimental v0.5.4.
+Based on sdil87/ally-fg 0.4.4, commit 6508f16a64cc3a725286e91a7c7fcf1a0887f45e. MIT upstream attribution is retained. This is an experimental development branch of Rage212/ally-fg. Experimental v0.5.5.
 
 ## Implemented in this source
 - New GPU-rendered, antialiased font HUD with eight controller rows, dark card styling, explicit labels and live capture/submission counters.
@@ -52,3 +52,6 @@ Windows CI publishes a uniquely versioned prerelease only after Rust/shader, upd
 
 ## Prediction v0.5.4
 The prior half-frame bound could reject current motion estimates before they could be presented (e.g. 12.5ms at 40 FPS). Widened to 90% of one interval capped at 30ms. This trades more extrapolation risk for coverage, not guaranteed reduced latency. Still rejects stale frame IDs, scene cuts/static motion, nonfinite data and incorrect intervals. HUD distinguishes output submissions from predicted/warped submissions; physical displayed FPS and latency require hardware measurement. Compare identical 30/40/60 FPS motion at 17W, capture stats, and compare distortion in split-screen.
+
+## Local paired benchmark
+The UI benchmark measures two equal 25s periods separated by 5s warmups, tracking captured/submitted/generated/raw repeats, prediction rejection counts, accepted motion-worker timing, CPU-side flow-ready age, source age and successful submission gaps. Reported p50/p95/p99 are not scan-out timing or input latency. No measurement of TDP or NPU utilization is implied. Keep the gameplay path and render settings identical and manually record TDP, base cap and game version. Run the comparison more than once to reduce order bias. No automatic upload.

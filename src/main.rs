@@ -2,6 +2,7 @@
 
 mod ort_npu;
 mod policy;
+mod benchmark;
 
 use ort_npu::{NpuFlowEngine, ENC_H, ENC_W, FLOW_H, FLOW_W};
 use std::collections::BTreeMap;
@@ -48,6 +49,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const WM_TRAYICON: u32 = WM_APP + 1;
 const WM_UPDATE_QUIT: u32 = WM_APP + 2;
 const IDM_TRAY_UPDATE: usize = 105;
+const IDM_TRAY_BENCH: usize = 106;
+const IDM_TRAY_REPORTS: usize = 107;
 const IDM_TRAY_TOGGLE: usize = 101;
 const IDM_TRAY_MENU: usize = 102;
 const IDM_TRAY_QUIT: usize = 103;
@@ -85,6 +88,10 @@ cbuffer Params : register(b0) {
     int uPredFps;
     int uPredReason;
     int uPredPercent;
+    int uBenchPhase;
+    int uBenchSeconds;
+    int uBenchPad0;
+    int uBenchPad1;
     float4 uGraph[16]; // 64 recent frametime samples in ms
 };
 
@@ -130,7 +137,7 @@ bool sample_glyph(int g, int cx, int cy) {
 
 static const int UI_LABELS[160] = {70,82,65,77,69,32,77,85,76,84,73,80,76,73,69,82,32,32,32,32,83,80,76,73,84,32,67,79,77,80,65,82,73,83,79,78,32,32,32,32,70,82,65,77,69,32,84,73,77,69,32,71,82,65,80,72,32,32,32,32,70,80,83,32,67,79,85,78,84,69,82,32,32,32,32,32,32,32,32,32,83,84,65,82,84,32,65,84,32,76,79,71,73,78,32,32,32,32,32,32,70,82,65,77,69,32,71,69,78,69,82,65,84,73,79,78,32,32,32,32,76,79,87,32,76,65,84,69,78,67,89,32,32,32,32,32,32,32,32,32,77,79,84,73,79,78,32,81,85,65,76,73,84,89,32,32,32,32,32,32};
 static const int UI_VALUES[180] = {50,88,32,32,32,32,32,32,32,32,32,32,51,88,32,32,32,32,32,32,32,32,32,32,65,55,50,32,32,32,32,32,32,32,32,32,65,57,48,32,32,32,32,32,32,32,32,32,65,49,50,48,32,32,32,32,32,32,32,32,52,88,32,32,32,32,32,32,32,32,32,32,65,54,48,32,32,32,32,32,32,32,32,32,79,70,70,32,32,32,32,32,32,32,32,32,79,78,32,32,32,32,32,32,32,32,32,32,80,82,69,68,73,67,84,32,32,32,32,32,66,65,76,65,78,67,69,68,32,32,32,32,70,65,83,84,32,32,32,32,32,32,32,32,82,69,70,73,78,69,32,32,32,32,32,32,65,68,65,80,84,73,86,69,32,32,32,32,85,78,65,86,65,73,76,65,66,76,69,32};
-static const int UI_TEXTS[720] = {65,76,76,89,32,70,82,65,77,69,71,69,78,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,78,80,85,32,77,79,84,73,79,78,32,69,78,71,73,78,69,32,32,32,32,32,32,32,32,32,32,32,32,32,67,65,80,84,85,82,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,79,85,84,80,85,84,32,83,85,66,77,73,84,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,66,32,67,76,79,83,69,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,68,80,65,68,32,83,69,76,69,67,84,32,32,32,65,32,78,69,88,84,32,32,32,88,32,66,65,67,75,32,69,88,80,69,82,73,77,69,78,84,65,76,32,80,82,69,68,73,67,84,73,79,78,32,32,32,32,32,32,32,83,84,65,78,68,65,82,68,32,73,78,84,69,82,80,79,76,65,84,73,79,78,32,32,32,32,32,32,32,32,77,69,78,85,32,70,79,67,85,83,69,68,32,45,32,78,79,84,32,69,88,67,76,85,83,73,86,69,32,32,66,65,67,75,71,82,79,85,78,68,32,73,78,80,85,84,32,80,79,83,83,73,66,76,69,32,32,32,32,32,82,69,65,76,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,79,85,84,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,71,69,78,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,80,82,69,68,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,80,82,69,68,73,67,84,73,79,78,32,65,67,84,73,86,69,32,32,32,32,32,32,32,32,32,32,32,32,32,78,79,32,86,65,76,73,68,32,77,79,84,73,79,78,32,80,65,73,82,32,32,32,32,32,32,32,32,32,32,87,65,73,84,73,78,71,32,70,79,82,32,67,85,82,82,69,78,84,32,70,76,79,87,32,32,32,32,32,32,80,82,69,68,73,67,84,32,84,79,79,32,69,65,82,76,89,32,32,32,32,32,32,32,32,32,32,32,32,32,77,79,84,73,79,78,32,70,76,79,87,32,84,79,79,32,76,65,84,69,32,32,32,32,32,32,32,32,32,32,83,84,65,84,73,67,32,79,82,32,83,67,69,78,69,32,67,85,84,32,32,32,32,32,32,32,32,32,32,32,73,78,86,65,76,73,68,32,77,79,84,73,79,78,32,73,78,84,69,82,86,65,76,32,32,32,32,32,32,32,80,82,69,68,73,67,84,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,71,69,78,69,82,65,84,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,80,82,69,68,73,67,84,73,79,78,32,79,70,70,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32};
+static const int UI_TEXTS[960] = {65,76,76,89,32,70,82,65,77,69,71,69,78,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,78,80,85,32,77,79,84,73,79,78,32,69,78,71,73,78,69,32,32,32,32,32,32,32,32,32,32,32,32,32,67,65,80,84,85,82,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,79,85,84,80,85,84,32,83,85,66,77,73,84,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,66,32,67,76,79,83,69,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,68,80,65,68,32,83,69,76,69,67,84,32,32,32,65,32,78,69,88,84,32,32,32,88,32,66,65,67,75,32,69,88,80,69,82,73,77,69,78,84,65,76,32,80,82,69,68,73,67,84,73,79,78,32,32,32,32,32,32,32,83,84,65,78,68,65,82,68,32,73,78,84,69,82,80,79,76,65,84,73,79,78,32,32,32,32,32,32,32,32,77,69,78,85,32,70,79,67,85,83,69,68,32,45,32,78,79,84,32,69,88,67,76,85,83,73,86,69,32,32,66,65,67,75,71,82,79,85,78,68,32,73,78,80,85,84,32,80,79,83,83,73,66,76,69,32,32,32,32,32,82,69,65,76,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,79,85,84,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,71,69,78,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,80,82,69,68,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,80,82,69,68,73,67,84,73,79,78,32,65,67,84,73,86,69,32,32,32,32,32,32,32,32,32,32,32,32,32,78,79,32,86,65,76,73,68,32,77,79,84,73,79,78,32,80,65,73,82,32,32,32,32,32,32,32,32,32,32,87,65,73,84,73,78,71,32,70,79,82,32,67,85,82,82,69,78,84,32,70,76,79,87,32,32,32,32,32,32,80,82,69,68,73,67,84,32,84,79,79,32,69,65,82,76,89,32,32,32,32,32,32,32,32,32,32,32,32,32,77,79,84,73,79,78,32,70,76,79,87,32,84,79,79,32,76,65,84,69,32,32,32,32,32,32,32,32,32,32,83,84,65,84,73,67,32,79,82,32,83,67,69,78,69,32,67,85,84,32,32,32,32,32,32,32,32,32,32,32,73,78,86,65,76,73,68,32,77,79,84,73,79,78,32,73,78,84,69,82,86,65,76,32,32,32,32,32,32,32,80,82,69,68,73,67,84,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,71,69,78,69,82,65,84,69,68,32,70,80,83,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,80,82,69,68,73,67,84,73,79,78,32,79,70,70,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,66,69,78,67,72,32,87,65,82,77,85,80,32,66,65,76,65,78,67,69,68,32,32,32,32,32,32,32,32,32,66,69,78,67,72,32,66,65,76,65,78,67,69,68,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,66,69,78,67,72,32,87,65,82,77,85,80,32,80,82,69,68,73,67,84,32,32,32,32,32,32,32,32,32,32,66,69,78,67,72,32,80,82,69,68,73,67,84,73,86,69,32,32,32,32,32,32,32,32,32,32,32,32,32,32,66,69,78,67,72,32,82,69,80,79,82,84,32,83,65,86,69,68,32,32,32,32,32,32,32,32,32,32,32,32,66,69,78,67,72,32,82,69,80,79,82,84,32,70,65,73,76,69,68,32,32,32,32,32,32,32,32,32,32,32,66,69,78,67,72,32,67,65,78,67,69,76,69,68,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32,69,78,65,66,76,69,32,70,71,32,70,73,82,83,84,32,32,32,32,32,32,32,32,32,32,32,32,32,32,32};
 
 float glyph_alpha(int code, float2 p, float scale) {
     if (code < 32 || code > 127) return 0.0;
@@ -274,6 +281,19 @@ float3 draw_fps_hud(float3 base, float2 pos) {
     return col;
 }
 
+float3 draw_benchmark_hud(float3 base,float2 pos) {
+    if(uBenchPhase==0 || uMenuOpen!=0)return base;
+    float2 p=pos-float2(14,66);
+    if(any(p<0)||p.x>=330||p.y>=42)return base;
+    float3 accent=float3(0.28,0.88,0.76);
+    float3 col=ink(base,rr(p,float2(0,0),float2(326,40),8)*0.94,float3(0.035,0.048,0.075));
+    col=ink(col,text_alpha(p-float2(10,8),0.79,2,23+clamp(uBenchPhase,1,8)),uBenchPhase>=6?float3(1.0,0.72,0.38):accent);
+    if(uBenchPhase<=4) {
+        col=ink(col,number_alpha(p-float2(270,8),uBenchSeconds,0.77),accent);
+        col=ink(col,rr(p,float2(10,33),float2(max(2.0,306.0*(60-uBenchSeconds)/60.0),3),1),accent);
+    }
+    return col;
+}
 float color_err(float3 a, float3 b) {
     float3 d = abs(a - b);
     return dot(d, float3(0.30, 0.59, 0.11));
@@ -312,6 +332,7 @@ float4 ps_copy(VSOut i) : SV_TARGET {
         if (uShowFps != 0) { out_col = draw_fps_hud(out_col, i.pos.xy); }
         if ((uFlags & 8) != 0) { out_col = draw_frametime_graph(out_col, i.pos.xy); }
     }
+    if (uBenchPhase != 0) { out_col = draw_benchmark_hud(out_col, i.pos.xy); }
     if (uMenuOpen != 0) { out_col = draw_menu_hud(out_col, i.pos.xy); }
     return float4(out_col, 1.0);
 }
@@ -471,6 +492,7 @@ float4 ps_warp(VSOut i) : SV_TARGET {
         if (uShowFps != 0) { out_col = draw_fps_hud(out_col, i.pos.xy); }
         if ((uFlags & 8) != 0) { out_col = draw_frametime_graph(out_col, i.pos.xy); }
     }
+    if (uBenchPhase != 0) { out_col = draw_benchmark_hud(out_col, i.pos.xy); }
     if (uMenuOpen != 0) { out_col = draw_menu_hud(out_col, i.pos.xy); }
     return float4(out_col, 1.0);
 }
@@ -493,6 +515,10 @@ struct ParamsCB {
     pred_fps: i32,
     pred_reason: i32,
     pred_percent: i32,
+    bench_phase: i32,
+    bench_seconds: i32,
+    bench_pad0: i32,
+    bench_pad1: i32,
     graph: [f32; 64],
 }
 
@@ -516,6 +542,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     let boot_flags = MF_STRING | if AUTOSTART_STATE.load(Ordering::Relaxed) { MF_CHECKED } else { MF_UNCHECKED };
                     let _ = AppendMenuW(hmenu, boot_flags, IDM_TRAY_BOOT, w!("Start at Windows Boot"));
                     let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_UPDATE, w!("Check for updates (Next channel)"));
+                    let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_BENCH, w!("Start/stop 60s benchmark (View+X)"));
+                    let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_REPORTS, w!("Open benchmark reports"));
                     let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
                     let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_QUIT, w!("Quit Ally FrameGen"));
                     let mut pt = POINT::default();
@@ -548,6 +576,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 IDM_TRAY_BOOT => PENDING_ACTION.store(7, Ordering::Relaxed),
                 IDM_TRAY_QUIT => PENDING_ACTION.store(4, Ordering::Relaxed),
                 IDM_TRAY_UPDATE => PENDING_ACTION.store(8, Ordering::Relaxed),
+                IDM_TRAY_BENCH => PENDING_ACTION.store(9, Ordering::Relaxed),
+                IDM_TRAY_REPORTS => PENDING_ACTION.store(10, Ordering::Relaxed),
                 _ => {}
             }
             LRESULT(0)
@@ -582,6 +612,17 @@ fn check_for_updates(hwnd: HWND, manual: bool) {
     if manual { cmd.arg("-Manual"); }
     if let Err(err) = cmd.spawn() {
         if manual { show_msg_box("Ally FrameGen Next", &format!("Unable to run updater: {err}"), true); }
+    }
+}
+
+fn finish_comparison(b: benchmark::Benchmark, split_mode:&mut bool, completed:bool, reason:&str)->i32 {
+    LATENCY_MODE.store(b.original.predictive, Ordering::Relaxed);
+    ADAPT_QUALITY.store(b.original.adaptive, Ordering::Relaxed);
+    USE_BLOCK1.store(b.original.block1, Ordering::Relaxed);
+    *split_mode=b.original.split;
+    match b.report(&app_dir().join("benchmarks"),completed,reason) {
+        Ok(path)=>{eprintln!("[Ally FrameGen] Benchmark report: {}",path.display()); if completed {5}else{7}}
+        Err(err)=>{eprintln!("[Ally FrameGen] Could not save benchmark: {err}");6}
     }
 }
 
@@ -1569,6 +1610,10 @@ fn main() {
     let mut last_nav_t = t_start - Duration::from_secs(1);
     let mut prev_pad_combo: bool = false;
     let mut prev_menu_combo: bool = false;
+    let mut prev_bench_combo: bool = false;
+    let mut comparison: Option<benchmark::Benchmark> = None;
+    let mut bench_notice = 0;
+    let mut bench_notice_until = t_start;
     let mut warmup_frames: u32 = 0;
     let mut rumble_until: Option<Instant> = None;
     let mut profiles = load_profiles();
@@ -1664,7 +1709,7 @@ fn main() {
         }
 
         // Per-Game Auto-Profiles: poll foreground window .exe once per second (<0.02ms)
-        if !menu_open && last_profile_poll.elapsed() >= Duration::from_secs(1) {
+        if comparison.is_none() && !menu_open && last_profile_poll.elapsed() >= Duration::from_secs(1) {
             last_profile_poll = Instant::now();
             if let Some(exe) = get_foreground_game_exe() {
                 if current_game_exe.as_deref() != Some(exe.as_str()) {
@@ -1750,6 +1795,13 @@ fn main() {
                     prev_pad_combo = false;
                 }
 
+                if back && btn_x {
+                    if !prev_bench_combo && !menu_open && !menu_was_open && !start && !r3 {
+                        PENDING_ACTION.store(9, Ordering::Relaxed);
+                    }
+                    prev_bench_combo=true;
+                } else { prev_bench_combo=false; }
+
                 if menu_open {
                     // Require a neutral opening chord, and wait for release before
                     // restoring focus so the menu's closing press does not fall through.
@@ -1829,7 +1881,40 @@ fn main() {
 
         // Dispatch pending hotkey / gamepad action
         let act = PENDING_ACTION.swap(0, Ordering::Relaxed);
+        // Abort before other input changes a setting; user changes take priority.
+        if (matches!(act,1|2|3|4|5|6|8|10) || !active || menu_open) && comparison.is_some() {
+            bench_notice=finish_comparison(comparison.take().unwrap(),&mut split_mode,false,"settings_or_focus_action");
+            bench_notice_until=Instant::now()+Duration::from_secs(5);
+            has_prev_p=false;
+        }
         match act {
+            9 => {
+                if let Some(b)=comparison.take() {
+                    bench_notice=finish_comparison(b,&mut split_mode,false,"user_canceled");
+                    bench_notice_until=Instant::now()+Duration::from_secs(5);
+                    has_prev_p=false;
+                } else if active && ramp_dir>=0 && !menu_open && duration_s<=0.0 {
+                    let original=benchmark::Settings {
+                        predictive:LATENCY_MODE.load(Ordering::Relaxed),adaptive:ADAPT_QUALITY.load(Ordering::Relaxed),
+                        block1:USE_BLOCK1.load(Ordering::Relaxed),split:split_mode,mode:mode_idx,pipeline:pipeline_mode,two_slots:use_two_slots
+                    };
+                    comparison=Some(benchmark::Benchmark::new(original,[width,height],current_game_exe.clone()));
+                    LATENCY_MODE.store(false,Ordering::Relaxed);
+                    ADAPT_QUALITY.store(false,Ordering::Relaxed);
+                    split_mode=false;
+                    has_prev_p=false;
+                    bench_notice=0;
+                    pulse_rumble(&mut rumble_until,20000);
+                } else {
+                    // A tray error message is only triggered by this intentional action.
+                    show_msg_box("Ally FrameGen Next", "Enable frame generation and close the menu first. Then press View+X to start the 60-second comparison.", false);
+                }
+            }
+            10 => {
+                let dir=app_dir().join("benchmarks");
+                let _=std::fs::create_dir_all(&dir);
+                let _=std::process::Command::new("explorer.exe").arg(dir).spawn();
+            }
             1 => {
                 if last_toggle_t.elapsed() > Duration::from_millis(300) {
                     last_toggle_t = Instant::now();
@@ -1922,6 +2007,20 @@ fn main() {
                 }
             }
             _ => {}
+        }
+        if let Some(b)=comparison.as_mut() {
+            if b.tick() {
+                if b.phase!=benchmark::Phase::Finished {
+                    LATENCY_MODE.store(b.phase.predictive(),Ordering::Relaxed);
+                    has_prev_p=false;
+                }
+            }
+        }
+        if comparison.as_ref().map(|b|b.phase==benchmark::Phase::Finished).unwrap_or(false) {
+            bench_notice=finish_comparison(comparison.take().unwrap(),&mut split_mode,true,"completed");
+            bench_notice_until=Instant::now()+Duration::from_secs(8);
+            has_prev_p=false;
+            pulse_rumble(&mut rumble_until,20000);
         }
         if menu_open != menu_was_open {
             if menu_open {
@@ -2106,6 +2205,7 @@ fn main() {
             last_cap = now;
             real_frames += 1;
             fps_win_real += 1;
+            if let Some(b)=comparison.as_mut(){b.capture();}
 
             ring_id[acquired_slot] = real_frames;
             ring_gen[acquired_slot] = capture_gen;
@@ -2269,7 +2369,9 @@ fn main() {
                                 scene_cut: res.scene_cut,
                             };
                             active_id_b = res.pair_b;
-                            let pipe_s = (qpc_now_s() - ring_qpc_s[sb]).clamp(0.005, 0.100);
+                            let raw_pipe_s = qpc_now_s() - ring_qpc_s[sb];
+                            if let Some(b)=comparison.as_mut(){b.motion(res.npu_ms,raw_pipe_s*1000.0);}
+                            let pipe_s = raw_pipe_s.clamp(0.005, 0.100);
                             ema_pipe_s = ema_pipe_s * 0.85 + pipe_s * 0.15;
                             let target_d = (ema_dt_s + ema_pipe_s + 0.002).clamp(0.015, 0.160);
                             lag_d_s = if has_uploaded_flow { lag_d_s * 0.95 + target_d * 0.05 } else { target_d };
@@ -2618,6 +2720,10 @@ fn main() {
                         pred_fps: disp_pred_fps,
                         pred_reason: disp_pred_reason,
                         pred_percent: disp_pred_percent,
+                        bench_phase: comparison.as_ref().map(|b|b.phase as i32).unwrap_or_else(||if Instant::now()<bench_notice_until {bench_notice}else{0}),
+                        bench_seconds: comparison.as_ref().map(|b|b.remaining()).unwrap_or(0),
+                        bench_pad0: 0,
+                        bench_pad1: 0,
                         graph: graph_ring,
                     };
                     ctx.Unmap(&cb, 0);
@@ -2631,7 +2737,14 @@ fn main() {
                             pred_total[pred_status] += 1;
                             if pred_status == 0 { fps_win_pred += 1; }
                         }
-                    } else { present_errors += 1; }
+                        if let Some(b)=comparison.as_mut(){
+                            let id=ring_id[if mode==2 {disp_sa}else{disp_sb}];
+                            b.present(mode,if predictive {Some(pred_status)}else{None},id,((now_s-p_now)*1000.0).max(0.0),Instant::now());
+                        }
+                    } else {
+                        present_errors += 1;
+                        if let Some(b)=comparison.as_mut(){b.present_error();}
+                    }
                     if !window_shown && (active || menu_open) {
                         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                         let _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, width as i32, height as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -2689,6 +2802,7 @@ fn main() {
         }
     }
 
+    if let Some(b)=comparison.take(){let _=finish_comparison(b,&mut split_mode,false,"app_exit");}
     menu_focus.end(hwnd);
     drop(tx_in);
     drop(rx_out);
