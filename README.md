@@ -1,4 +1,4 @@
-# Ally FrameGen Next (0.5.2 experimental)
+# Ally FrameGen Next (0.5.3 experimental)
 
 Experimental MIT-licensed development fork based on [Ally FrameGen v0.4.4](https://github.com/sdil87/ally-fg) by SDil.
 
@@ -22,3 +22,6 @@ The **ally-fg-next-windows** artifact remains available as a replacement executa
 
 ## Controller menu focus
 Opening the menu requests normal Windows foreground focus; closing with B or View + Menu waits until the buttons are released before restoring the previous foreground window. Switching to another window closes the menu without stealing focus. The menu displays whether foreground focus was obtained. Windows can deny foreground activation, and games using background XInput can still receive input; this is not device-exclusive input capture. Use borderless windowed mode, or launch with `--no-menu-focus` if a game does not tolerate focus changes.
+
+## Automatic Next update channel
+From v0.5.3, the installed app checks the public Rage212/ally-fg experimental releases while frame generation is off (startup and every six hours idle), or right-click the tray icon and choose **Check for updates (Next channel)**. The updater compares numeric versions, validates the GitHub release asset SHA-256 and size, and asks before downloading/installing. It asks the running app to exit, runs the verified installer and restarts with FG off. No GitHub login/token is needed. Use `--no-update-check` to disable automatic checks. Only newer, published `next-vX.Y.Z` prereleases are eligible. Installers are unsigned; asset hashes establish integrity, not independent publisher authentication.

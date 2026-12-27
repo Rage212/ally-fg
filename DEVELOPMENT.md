@@ -1,6 +1,6 @@
 # Ally FrameGen Next — development snapshot
 
-Based on sdil87/ally-fg 0.4.4, commit 6508f16a64cc3a725286e91a7c7fcf1a0887f45e. MIT upstream attribution is retained. This is an experimental development branch of Rage212/ally-fg. Experimental v0.5.2.
+Based on sdil87/ally-fg 0.4.4, commit 6508f16a64cc3a725286e91a7c7fcf1a0887f45e. MIT upstream attribution is retained. This is an experimental development branch of Rage212/ally-fg. Experimental v0.5.3.
 
 ## Implemented in this source
 - New GPU-rendered, antialiased font HUD with eight controller rows, dark card styling, explicit labels and live capture/submission counters.
@@ -46,3 +46,6 @@ Build and smoke-test using `installer/build-installer.ps1` on Windows after comp
 
 ## Controller focus verification
 On the Ally, open the overlay in a borderless single-player game, ensure menu foreground status appears, tap D-pad/A, close by releasing B, verify prior focus and no repeated action. Repeat with View + Menu, keyboard, inactive FG, Alt-Tab, controller disconnect, exit and a game that reads background XInput (expected limitation). No system driver, device hiding, injection, thread attachment or anti-cheat bypass is used.
+
+## Update release process
+Windows CI publishes a uniquely versioned prerelease only after Rust/shader, updater and installer smoke tests pass. Never reuse a released version. Updater self-test uses local fixtures (version sorting, incorrect URLs and hashes, draft releases and downgrade rejection); GUI prompt/actual update handoff need handheld testing. Updater PowerShell execution policy is scoped to its child process; no global security settings are changed.

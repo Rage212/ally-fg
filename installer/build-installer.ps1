@@ -23,7 +23,7 @@ $required = @('onnxruntime.dll','rife_encode_384x224_ctx.onnx','rife_block0_384x
 foreach ($file in $required) {
     if (-not (Test-Path -LiteralPath (Join-Path $stage $file) -PathType Leaf)) { throw "Runtime missing $file" }
 }
-Copy-Item target/release/ally_fg.exe,LICENSE,THIRD_PARTY_NOTICES.md,README.md,DEVELOPMENT.md,assets/FONT-LICENSE.txt -Destination $stage -Force
+Copy-Item target/release/ally_fg.exe,LICENSE,THIRD_PARTY_NOTICES.md,README.md,DEVELOPMENT.md,assets/FONT-LICENSE.txt,updater/update-next.ps1 -Destination $stage -Force
 
 $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 if (-not $iscc) { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe' }
@@ -43,7 +43,7 @@ if ($env:GITHUB_ACTIONS -eq 'true') {
     function Install-Smoke {
         $p = Start-Process -FilePath $setup -ArgumentList $setupArgs -Wait -PassThru
         if ($p.ExitCode -ne 0) { throw "Setup exit code $($p.ExitCode)" }
-        foreach ($file in @('ally_fg.exe') + $required) {
+        foreach ($file in @('ally_fg.exe','update-next.ps1') + $required) {
             $installed = Join-Path $testRoot $file
             if (-not (Test-Path $installed -PathType Leaf)) { throw "Installed file missing: $file" }
             if ((Get-FileHash $installed).Hash -ne (Get-FileHash (Join-Path $stage $file)).Hash) { throw "Installed file changed: $file" }

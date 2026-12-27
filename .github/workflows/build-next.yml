@@ -25,6 +25,9 @@ jobs:
           name: ally-fg-next-windows
           path: dist/
           if-no-files-found: error
+      - name: Test updater metadata and checksum validation
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File updater/update-next.ps1 -SelfTest
       - name: Build and smoke-test Windows installer
         shell: pwsh
         run: ./installer/build-installer.ps1
@@ -33,3 +36,38 @@ jobs:
           name: ally-fg-next-installer
           path: installer-dist/
           if-no-files-found: error
+  publish-next:
+    needs: windows
+    if: github.ref == 'refs/heads/next' && github.repository == 'Rage212/ally-fg'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: ally-fg-next-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ally-fg-next-installer
+          path: release-package
+      - name: Publish versioned experimental update
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          $tag = "next-v$version"
+          $installer = "release-package/Ally-FrameGen-Next-$version-Setup-x64.exe"
+          if (-not (Test-Path $installer)) { throw 'Missing installer' }
+          $existing = gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName,isDraft 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $release = $existing | ConvertFrom-Json
+            if ($release.isDraft) { throw 'Existing draft release requires review; refusing to overwrite.' }
+            Write-Host "Version $tag already published; increment the package version for another release."
+            exit 0
+          }
+          gh release create $tag $installer release-package/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title "Ally FrameGen Next $version (Experimental)" --notes "Windows installer built and smoke-tested by CI. Experimental NPU runtime; actual handheld performance remains unverified. This release is unsigned."
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub release publication failed' }

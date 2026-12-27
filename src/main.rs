@@ -46,6 +46,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WM_TRAYICON: u32 = WM_APP + 1;
+const WM_UPDATE_QUIT: u32 = WM_APP + 2;
+const IDM_TRAY_UPDATE: usize = 105;
 const IDM_TRAY_TOGGLE: usize = 101;
 const IDM_TRAY_MENU: usize = 102;
 const IDM_TRAY_QUIT: usize = 103;
@@ -478,6 +480,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             SetCursor(None);
             LRESULT(1)
         }
+        WM_UPDATE_QUIT => { PENDING_ACTION.store(4, Ordering::Relaxed); LRESULT(0) }
         WM_TRAYICON => {
             let ev = (lparam.0 as u32) & 0xFFFF;
             if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
@@ -488,6 +491,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_MENU, w!("Open Menu (Alt+PgDn / View+Menu)"));
                     let boot_flags = MF_STRING | if AUTOSTART_STATE.load(Ordering::Relaxed) { MF_CHECKED } else { MF_UNCHECKED };
                     let _ = AppendMenuW(hmenu, boot_flags, IDM_TRAY_BOOT, w!("Start at Windows Boot"));
+                    let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_UPDATE, w!("Check for updates (Next channel)"));
                     let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
                     let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_QUIT, w!("Quit Ally FrameGen"));
                     let mut pt = POINT::default();
@@ -519,6 +523,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 IDM_TRAY_MENU => PENDING_ACTION.store(6, Ordering::Relaxed),
                 IDM_TRAY_BOOT => PENDING_ACTION.store(7, Ordering::Relaxed),
                 IDM_TRAY_QUIT => PENDING_ACTION.store(4, Ordering::Relaxed),
+                IDM_TRAY_UPDATE => PENDING_ACTION.store(8, Ordering::Relaxed),
                 _ => {}
             }
             LRESULT(0)
@@ -535,6 +540,24 @@ fn load_app_icon() -> HICON {
             }
         }
         LoadIconW(None, IDI_APPLICATION).unwrap_or_default()
+    }
+}
+
+fn check_for_updates(hwnd: HWND, manual: bool) {
+    use std::os::windows::process::CommandExt;
+    let path = app_dir().join("update-next.ps1");
+    if !path.is_file() {
+        if manual { show_msg_box("Ally FrameGen Next", "The updater is not installed. Install the Next setup package first.", false); }
+        return;
+    }
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(path).args(["-CurrentVersion", env!("CARGO_PKG_VERSION"), "-AppPid"])
+        .arg(std::process::id().to_string()).arg("-WindowHandle").arg((hwnd.0 as isize).to_string())
+        .creation_flags(CREATE_NO_WINDOW);
+    if manual { cmd.arg("-Manual"); }
+    if let Err(err) = cmd.spawn() {
+        if manual { show_msg_box("Ally FrameGen Next", &format!("Unable to run updater: {err}"), true); }
     }
 }
 
@@ -1017,6 +1040,7 @@ fn main() {
     AUTOSTART_STATE.store(autostart_on, Ordering::Relaxed);
     let mut start_hidden: bool = false;
     let mut focus_menu_enabled = true;
+    let mut auto_update_check = true;
     let mut stats_out = String::new();
     let mut ready_file = String::new();
     let mut pipeline_mode: u8 = 2; // 0=baseline, 1=exp_a (async NPU recv), 2=exp_ab (early staging + async NPU recv)
@@ -1062,6 +1086,7 @@ fn main() {
             "--adaptive-quality" => { ADAPT_QUALITY.store(true, Ordering::Relaxed); }
             "--start-hidden" => { start_hidden = true; }
             "--no-menu-focus" => { focus_menu_enabled = false; }
+            "--no-update-check" => { auto_update_check = false; }
             "--no-badge" | "--no-fps" => { show_fps = 0; }
             "--stats" if i + 1 < args.len() => { stats_out = args[i + 1].clone(); i += 1; }
             "--ready" if i + 1 < args.len() => { ready_file = args[i + 1].clone(); i += 1; }
@@ -1517,6 +1542,7 @@ fn main() {
     let mut profiles = load_profiles();
     let mut current_game_exe: Option<String> = None;
     let mut last_profile_poll = t_start - Duration::from_secs(2);
+    let mut next_update_check = Instant::now() + Duration::from_secs(3);
 
     let persist_settings = |profiles: &mut BTreeMap<String, ProfileCfg>,
                             current_game_exe: &Option<String>,
@@ -1597,6 +1623,12 @@ fn main() {
     loop {
         if should_quit || (duration_s > 0.0 && t_start.elapsed().as_secs_f64() >= duration_s) {
             break;
+        }
+
+        // Run update networking outside the frame pipeline, never during timed benchmarks.
+        if auto_update_check && duration_s <= 0.0 && !active && !menu_open && Instant::now() >= next_update_check {
+            next_update_check = Instant::now() + Duration::from_secs(6 * 60 * 60);
+            check_for_updates(hwnd, false);
         }
 
         // Per-Game Auto-Profiles: poll foreground window .exe once per second (<0.02ms)
@@ -1826,6 +1858,7 @@ fn main() {
             }
             4 => { eprintln!("[Ally FrameGen] Exiting on Ctrl+Alt+Q."); should_quit = true; }
             5 => { split_mode = !split_mode; pulse_rumble(&mut rumble_until, 20000); eprintln!("[Ally FrameGen] Split={split_mode}"); }
+            8 => { check_for_updates(hwnd, true); }
             7 => {
                 autostart_on = set_autostart(!autostart_on);
                 AUTOSTART_STATE.store(autostart_on, Ordering::Relaxed);
